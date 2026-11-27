@@ -29,7 +29,7 @@ export default function Home() {
         <div className="container hero-inner">
           <div className="hero-copy">
             <div className="kicker">A CATHOLIC MATRIMONIAL INITIATIVE</div>
-            <h1>Faith Brings<br />Hearts Together</h1>
+            <h1>God Decides<br />We Connect</h1>
             <p>A safe, trusted and meaningful matrimonial platform by the Family Apostolate, Thrissur Archdiocese.</p>
             <div className="hero-feats">
               <div><i className="fa-solid fa-cross" />Rooted in Faith</div>

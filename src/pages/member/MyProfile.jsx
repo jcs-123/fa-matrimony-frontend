@@ -4,7 +4,7 @@ import api from '../../api';
 import { useAsync } from '../../lib/useAsync';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
-import { addMonths, fmt, fmtShort, iso } from '../../lib/utils';
+import { addMonths, completionItems, fmt, fmtShort, iso } from '../../lib/utils';
 import PageHero from '../../components/PageHero';
 import { ErrorBox, Gallery, Loading, Modal, Notice, Pill } from '../../components/ui';
 import { BASE_TABS, ProfileHeader, SideCards, TabPanel, Tabs } from '../../components/ProfileParts';
@@ -18,8 +18,31 @@ export default function MyProfile() {
   const { refresh, clearSession, logout } = useAuth();
   const { data: m, loading, error, reload } = useAsync(() => api.getMyProfile(), []);
   const [tab, setTab] = useState(hash === '#account' || search.includes('hold=1') ? 'account' : 'basic');
+  const [focusKey, setFocusKey] = useState(null);
+  const [showPendingBar, setShowPendingBar] = useState(false);
   useEffect(() => { if (hash === '#account') { setTab('account'); setTimeout(() => document.getElementById('acct')?.scrollIntoView({ behavior: 'smooth' }), 200); } }, [hash]);
   useEffect(() => { if (m?.notifications?.some((n) => !n.read)) api.markNotificationsRead().catch(() => {}); }, [m]);
+
+  const goToPendingField = (item) => {
+    if (!item) return;
+    if (item.tab) setTab(item.tab);
+    setFocusKey(item.key);
+    setShowPendingBar(true);
+    setTimeout(() => {
+      const el = document.getElementById(item.targetId || `pf-${item.key}`) || document.getElementById('acct');
+      el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 90);
+  };
+
+  const handleCompletionClick = (pending) => {
+    if (!pending.length) {
+      toast('Your profile is 100% complete!', 3000);
+      return;
+    }
+    const idx = pending.findIndex((x) => x.key === focusKey);
+    const next = pending[(idx + 1) % pending.length];
+    goToPendingField(next);
+  };
 
   const after = async (msg) => { toast(msg, 3800); await refresh(); reload(); };
 
@@ -30,12 +53,13 @@ export default function MyProfile() {
   const onHold = m.status === 'on_hold';
   const isExpired = m.status === 'expired' || (m.daysLeft !== null && m.daysLeft < 0);
   const isExpiring = !isExpired && (m.status === 'expiring' || (m.daysLeft !== null && m.daysLeft <= 15));
+  const pendingFields = completionItems(m).filter((i) => !i.done);
 
   return (
     <main className="page">
       {hero}
       <div className="container pd-layout">
-        <aside className="card pd-left">
+        <aside id="pf-photos" className={'card pd-left' + (focusKey === 'photos' ? ' pf-pending-highlight' : '')}>
           <Gallery member={m} badge={onHold ? 'On Hold' : isExpired ? 'Expired' : 'Verified'} />
           {onHold ? (
             <Notice type="" icon="fa-solid fa-circle-pause" style={{ marginTop: 12, background: '#eef3fd', borderColor: '#c9d7f3', color: '#22427d' }}>Account on hold until <b>{fmt(m.hold.until)}</b>. Your profile is hidden.</Notice>
@@ -108,16 +132,47 @@ export default function MyProfile() {
             </div>
           )}
           <div className="card" style={{ paddingBottom: 0 }}>
-            <ProfileHeader m={m} />
+            <ProfileHeader m={m} highlightKey={focusKey} />
             <Tabs tabs={[...BASE_TABS, ['account', 'fa-solid fa-gear', 'Account & Hold']]} tab={tab} setTab={setTab} />
           </div>
+          {showPendingBar && pendingFields.length > 0 && (
+            <div className="notice pending-bar" style={{ margin: 0, flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+                <i className="fa-solid fa-circle-info" />
+                <b>Pending field{pendingFields.length > 1 ? 's' : ''}:</b>
+                {pendingFields.map((item) => (
+                  <button
+                    key={item.key}
+                    type="button"
+                    className={'pending-chip' + (focusKey === item.key ? ' active' : '')}
+                    onClick={() => goToPendingField(item)}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+                <Link
+                  className="wine"
+                  to={`/contact?${new URLSearchParams({
+                    subject: 'Update Profile Details',
+                    message: `Profile ID: ${m.id}\nPlease update the following pending profile field${pendingFields.length > 1 ? 's' : ''}:\n${pendingFields.map((item) => `- ${item.label}: `).join('\n')}`
+                  }).toString()}`}
+                  style={{ fontSize: 12.5, fontWeight: 600, marginLeft: 4 }}
+                >
+                  Request update &rarr;
+                </Link>
+              </div>
+              <button type="button" onClick={() => { setShowPendingBar(false); setFocusKey(null); }} aria-label="Dismiss" style={{ background: 'none', border: 0, cursor: 'pointer', color: 'inherit', padding: 4 }}>
+                <i className="fa-solid fa-xmark" />
+              </button>
+            </div>
+          )}
           <div className="card" id="acct">
-            {tab === 'account' ? <AccountPanel m={m} onChanged={after} onMarried={() => { clearSession(); nav('/stories'); toast('Congratulations and God bless your family! 💍 Your profile is now hidden and the office will remove your account.', 6000); }} /> : <TabPanel m={m} tab={tab} />}
+            {tab === 'account' ? <AccountPanel m={m} onChanged={after} onMarried={() => { clearSession(); nav('/stories'); toast('Congratulations and God bless your family! 💍 Your profile is now hidden and the office will remove your account.', 6000); }} /> : <TabPanel m={m} tab={tab} highlightKey={focusKey} />}
           </div>
-          <div className="card about-me" style={{ margin: 0, padding: '12px 18px' }}><i className="fa-solid fa-file-lines" /><div><h4>About Me</h4>{m.about || <span className="muted">Not added yet.</span>}</div></div>
+          <div id="pf-about" className={'card about-me' + (focusKey === 'about' ? ' pf-pending-highlight' : '')} style={{ margin: 0, padding: '12px 18px' }}><i className="fa-solid fa-file-lines" /><div><h4>About Me</h4>{m.about || <span className={focusKey === 'about' ? 'pending-tag' : 'muted'}>{focusKey === 'about' ? 'Pending' : 'Not added yet.'}</span>}</div></div>
         </section>
 
-        <SideCards m={m} self extra={<>
+        <SideCards m={m} self onCompletionClick={handleCompletionClick} extra={<>
           <div className="card"><h3 className="card-title"><i className="fa-regular fa-bell" />From the Office</h3>
             {m.notifications.length ? <ul className="notif">{m.notifications.map((n) => <li key={n.id}><i className={NOTE_ICON[n.type] || 'fa-regular fa-envelope'} /><div>{n.text}<small>{fmtShort(n.at)}</small></div></li>)}</ul>
               : <p className="muted" style={{ fontSize: 13.5, marginTop: 6 }}>No messages yet.</p>}</div>

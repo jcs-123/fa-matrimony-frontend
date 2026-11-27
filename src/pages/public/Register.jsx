@@ -33,6 +33,7 @@ export default function Register() {
   const [bad, setBad] = useState([]);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(null);
+  const [showPass, setShowPass] = useState(false);
   const set = (k) => (e) => {
     const val = e.target.value;
     if (k === 'diocese') {
@@ -174,7 +175,31 @@ export default function Register() {
                   <div className="grid g3">
                     {Field({ k: 'email', label: 'Email Address', req: true, type: 'email', ph: 'Enter email address' })}
                     {Field({ k: 'mobile', label: 'Mobile Number', req: true, type: 'tel', ph: '10-digit mobile number' })}
-                    {Field({ k: 'password', label: 'Set Password', req: true, type: 'password', ph: 'Minimum 6 characters' })}
+                    <div className="field">
+                      <label htmlFor="reg-pass">Set Password <span className="rq">*</span></label>
+                      <div className="input-wrap">
+                        <input
+                          id="reg-pass"
+                          className={cls('password')}
+                          type={showPass ? 'text' : 'password'}
+                          value={f.password}
+                          onChange={set('password')}
+                          placeholder="Minimum 6 characters"
+                          autoComplete="new-password"
+                          style={{ paddingRight: 40 }}
+                        />
+                        <i
+                          className={showPass ? 'fa-regular fa-eye' : 'fa-regular fa-eye-slash'}
+                          role="button"
+                          tabIndex={0}
+                          aria-label={showPass ? 'Hide password' : 'Show password'}
+                          title={showPass ? 'Hide password' : 'Show password'}
+                          onClick={() => setShowPass((v) => !v)}
+                          onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setShowPass((v) => !v); } }}
+                          style={{ cursor: 'pointer' }}
+                        />
+                      </div>
+                    </div>
                   </div>
                 </>}
 

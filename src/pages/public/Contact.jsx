@@ -10,8 +10,14 @@ const SUBJECTS = ['Registration help', 'Verification status', 'Payment', 'Renewa
 export default function Contact() {
   const { user, isMember } = useAuth();
   const [sp] = useSearchParams();
-  const blank = () => ({ name: isMember ? user.name : '', email: isMember ? user.email : '', phone: isMember ? user.mobile : '', subject: sp.get('subject') || SUBJECTS[0], message: '' });
-  const [f, setF] = useState(blank);
+  const blank = (keepQueryMessage = false) => ({
+    name: isMember ? user.name : '',
+    email: isMember ? user.email : '',
+    phone: isMember ? user.mobile : '',
+    subject: sp.get('subject') || SUBJECTS[0],
+    message: keepQueryMessage ? (sp.get('message') || '') : ''
+  });
+  const [f, setF] = useState(() => blank(true));
   const [done, setDone] = useState(null);
   const [err, setErr] = useState(null);
   const [busy, setBusy] = useState(false);

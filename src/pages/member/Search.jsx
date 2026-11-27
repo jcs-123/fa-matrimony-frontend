@@ -10,6 +10,7 @@ import { Empty, ErrorBox, Loading } from '../../components/ui';
 
 const AGES = [['18-80', 'Any Age'], ['21-25', '21 – 25 years'], ['24-30', '24 – 30 years'], ['27-32', '27 – 32 years'], ['30-36', '30 – 36 years']];
 const HEIGHTS = [['0-300', 'Any Height'], ['145-160', '145 – 160 cm'], ['155-170', '155 – 170 cm'], ['160-175', '160 – 175 cm'], ['170-190', '170 – 190 cm']];
+const MARITAL_STATUSES = ['Never Married', 'Widowed', 'Annulled'];
 
 export default function Search() {
   const { user, refreshSummary } = useAuth();
@@ -17,15 +18,20 @@ export default function Search() {
   const [sp] = useSearchParams();
   const { data: look } = useAsync(() => api.getLookups(), []);
   const initAge = sp.get('ageMin') || sp.get('ageMax') ? `${sp.get('ageMin') || 18}-${sp.get('ageMax') || 80}` : '18-80';
-  const [form, setForm] = useState({ age: initAge, height: '0-300', eduGroup: sp.get('eduGroup') || '', jobGroup: sp.get('jobGroup') || '', diocese: sp.get('diocese') || '' });
+  const [form, setForm] = useState({ age: initAge, height: '0-300', eduGroup: sp.get('eduGroup') || '', jobGroup: sp.get('jobGroup') || '', diocese: sp.get('diocese') || '', maritalStatus: sp.get('maritalStatus') || '' });
   const [applied, setApplied] = useState(form);
   const [sort, setSort] = useState('new');
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
   const query = () => {
     const [ageMin, ageMax] = applied.age.split('-').map(Number), [heightMin, heightMax] = applied.height.split('-').map(Number);
-    return api.discover({ ageMin, ageMax, heightMin, heightMax, eduGroup: applied.eduGroup, jobGroup: applied.jobGroup, diocese: applied.diocese, sort });
+    return api.discover({ ageMin, ageMax, heightMin, heightMax, eduGroup: applied.eduGroup, jobGroup: applied.jobGroup, diocese: applied.diocese, maritalStatus: applied.maritalStatus, sort });
   };
   const { data: rows, loading, error, reload } = useAsync(query, [applied, sort]);
+  const shown = rows
+    ? (applied.maritalStatus
+      ? rows.filter((m) => String(m.maritalStatus || '').trim().toLowerCase() === applied.maritalStatus.toLowerCase())
+      : rows)
+    : rows;
   const ageOpts = AGES.some(([v]) => v === form.age) ? AGES : [...AGES, [form.age, form.age.replace('-', ' – ') + ' years']];
   useEffect(() => { window.scrollTo(0, 0); }, []);
 
@@ -53,18 +59,19 @@ export default function Search() {
           {Sel({ k: 'jobGroup', label: 'Job', icon: 'fa-solid fa-briefcase', options: look?.jobGroups || [], any: 'Any Profession' })}
           {Sel({ k: 'height', label: 'Height', icon: 'fa-solid fa-ruler', options: HEIGHTS })}
           {Sel({ k: 'diocese', label: 'Diocese', icon: 'fa-solid fa-church', options: look?.dioceses || [], any: 'Any Diocese' })}
+          {Sel({ k: 'maritalStatus', label: 'Marital Status', icon: 'fa-regular fa-heart', options: MARITAL_STATUSES, any: 'Any Marital Status' })}
           <button className="btn btn-primary btn-block" style={{ marginTop: 14, height: 46 }}><i className="fa-solid fa-magnifying-glass" /> Search</button>
-          <button type="button" className="btn btn-ghost btn-block" style={{ marginTop: 8 }} onClick={() => { const b = { age: '18-80', height: '0-300', eduGroup: '', jobGroup: '', diocese: '' }; setForm(b); setApplied(b); }}>Clear Filters</button>
+          <button type="button" className="btn btn-ghost btn-block" style={{ marginTop: 8 }} onClick={() => { const b = { age: '18-80', height: '0-300', eduGroup: '', jobGroup: '', diocese: '', maritalStatus: '' }; setForm(b); setApplied(b); }}>Clear Filters</button>
           <div className="note-card"><i className="fa-solid fa-people-arrows" /><span>Only verified, active members appear in search. Members on hold are hidden.</span></div>
         </form>
         <section>
-          <div className="results-head"><h3>{loading ? '…' : rows?.length ?? 0} Matching Profiles</h3>
+          <div className="results-head"><h3>{loading ? '…' : shown?.length ?? 0} Matching Profiles</h3>
             <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}><span className="muted" style={{ fontSize: 13 }}>Sort by</span>
               <select className="select" style={{ width: 180, height: 38 }} value={sort} onChange={(e) => setSort(e.target.value)}><option value="new">Newest first</option><option value="age">Age: low to high</option><option value="active">Recently active</option><option value="likedMe">Liked me first</option></select>
               <Link className="btn btn-primary btn-sm" to="/match"><i className="fa-solid fa-layer-group" /> Swipe Mode</Link></div></div>
-          {error ? <ErrorBox error={error} /> : loading && !rows ? <Loading /> : !rows?.length ? <Empty title="No matching profiles">Try widening the age or height range, or choose “Any”.</Empty> : (
+          {error ? <ErrorBox error={error} /> : loading && !shown ? <Loading /> : !shown?.length ? <Empty title="No matching profiles">Try widening the age or height range, or choose “Any”.</Empty> : (
             <div className="results">
-              {rows.map((m) => {
+              {shown.map((m) => {
                 const r = m.relation;
                 return (
                   <article key={m.id} className="card r-card">

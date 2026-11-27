@@ -79,8 +79,35 @@ export const fileToDataUrl = (file, max = 800, quality = 0.78) => new Promise((r
   img.src = url;
 });
 
+export const completionItems = (m) => {
+  if (!m) return [];
+  return [
+    { key: 'name', label: 'Full Name', tab: 'basic', done: Boolean(m.name) },
+    { key: 'dob', label: 'Date of Birth', tab: 'basic', done: Boolean(m.dob) },
+    { key: 'diocese', label: 'Diocese', tab: 'basic', done: Boolean(m.diocese) },
+    { key: 'parish', label: 'Parish', tab: 'basic', done: Boolean(m.parish) },
+    { key: 'height', label: 'Height', tab: 'basic', done: Boolean(m.height) },
+    { key: 'weight', label: 'Weight', tab: 'basic', done: Boolean(m.weight) },
+    { key: 'bloodGroup', label: 'Blood Group', tab: 'basic', done: Boolean(m.bloodGroup) },
+    { key: 'education', label: 'Qualification', tab: 'edu', done: Boolean(m.education) },
+    { key: 'job', label: 'Profession', tab: 'edu', done: Boolean(m.job) },
+    { key: 'employer', label: 'Employer', tab: 'edu', done: Boolean(m.employer) },
+    { key: 'income', label: 'Annual Income', tab: 'edu', done: Boolean(m.income) },
+    { key: 'location', label: 'Current Location', tab: 'basic', done: Boolean(m.location) },
+    { key: 'languages', label: 'Languages', tab: 'basic', done: Boolean(m.languages) },
+    { key: 'father', label: 'Father', tab: 'fam', done: Boolean(m.family?.father) },
+    { key: 'mother', label: 'Mother', tab: 'fam', done: Boolean(m.family?.mother) },
+    { key: 'brothers', label: 'Brothers', tab: 'fam', done: Boolean(m.family?.brothers) },
+    { key: 'sisters', label: 'Sisters', tab: 'fam', done: Boolean(m.family?.sisters) },
+    { key: 'interests', label: 'Interests', tab: 'pref', done: Boolean((m.interests || []).length) },
+    { key: 'about', label: 'About Me', tab: null, targetId: 'pf-about', done: Boolean(m.about) },
+    { key: 'quote', label: 'Profile Quote', tab: null, targetId: 'pf-quote', done: Boolean(m.quote) },
+    { key: 'photos', label: 'At least 3 Photos', tab: null, targetId: 'pf-photos', done: uniquePhotos(m).length >= 3 }
+  ];
+};
+
 export const completion = (m) => {
-  const f = [m.name, m.dob, m.diocese, m.parish, m.height, m.weight, m.bloodGroup, m.education, m.job, m.employer, m.income, m.location, m.languages,
-    m.family?.father, m.family?.mother, m.family?.brothers, m.family?.sisters, (m.interests || []).length, m.about, m.quote, uniquePhotos(m).length >= 3];
-  return Math.round((f.filter(Boolean).length / f.length) * 100);
+  const items = completionItems(m);
+  if (!items.length) return 0;
+  return Math.round((items.filter((i) => i.done).length / items.length) * 100);
 };

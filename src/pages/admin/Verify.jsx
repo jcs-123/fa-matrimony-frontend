@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import api from '../../api';
 import { useAsync } from '../../lib/useAsync';
 import { useToast } from '../../context/ToastContext';
@@ -8,7 +8,110 @@ import { addMonths, fmt, STATUS_LABEL } from '../../lib/utils';
 import { Empty, Loading, Notice, Pill } from '../../components/ui';
 
 const LABELS = ['Passport photo', 'Full length', 'Other angle'];
-const FIELDS = [['name', 'Full Name'], ['gender', 'Gender', ['Male', 'Female']], ['dob', 'Date of Birth', 'date'], ['diocese', 'Diocese'], ['parish', 'Parish'], ['place', 'Place'], ['education', 'Education'], ['job', 'Job'], ['height', 'Height (cm)', 'number'], ['mobile', 'Mobile'], ['email', 'Email (login)'], ['password', 'Password (demo)']];
+
+const INTEREST_OPTIONS = [
+  'Reading', 'Music', 'Travel', 'Volunteering', 'Gardening',
+  'Cooking', 'Choir', 'Sports', 'Art', 'Photography'
+];
+
+const BLOOD_GROUPS = ['A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-'];
+const COMMUNITIES = ['Syro-Malabar', 'Latin', 'Syro-Malankara'];
+const MARITAL_STATUSES = ['Never Married', 'Widowed', 'Annulled'];
+const MOTHER_TONGUES = ['Malayalam', 'English', 'Tamil', 'Other'];
+const INCOME_OPTIONS = ['Prefer not to say', 'Below 3 Lakh', '3 – 6 Lakh', '6 – 12 Lakh', 'Above 12 Lakh'];
+const FAMILY_TYPES = ['Nuclear', 'Joint'];
+const PREF_LOCATIONS = ['Any', 'Within Kerala', 'Anywhere in India', 'Abroad'];
+
+const PERSONAL_FIELDS = [
+  ['name', 'Full Name'],
+  ['gender', 'Gender', ['Male', 'Female']],
+  ['dob', 'Date of Birth', 'date'],
+  ['diocese', 'Diocese'],
+  ['parish', 'Parish'],
+  ['place', 'Place'],
+  ['mobile', 'Mobile', 'tel'],
+  ['email', 'Email (login)', 'email']
+];
+
+const PHYSICAL_FIELDS = [
+  ['height', 'Height (cm)', 'number'],
+  ['weight', 'Weight (kg)', 'number'],
+  ['bloodGroup', 'Blood Group', BLOOD_GROUPS],
+  ['community', 'Rite / Community', COMMUNITIES],
+  ['maritalStatus', 'Marital Status', MARITAL_STATUSES],
+  ['motherTongue', 'Mother Tongue', MOTHER_TONGUES],
+  ['languages', 'Languages Known']
+];
+
+const CAREER_FIELDS = [
+  ['education', 'Highest Qualification'],
+  ['job', 'Profession / Job'],
+  ['employer', 'Employer / Place of Work'],
+  ['income', 'Annual Income', INCOME_OPTIONS],
+  ['location', 'Current Location']
+];
+
+const FAMILY_FIELDS = [
+  ['father', "Father's Name & Occupation"],
+  ['mother', "Mother's Name & Occupation"],
+  ['familyType', 'Family Type', FAMILY_TYPES],
+  ['brothers', 'Brothers'],
+  ['sisters', 'Sisters'],
+  ['familyPhone', 'Family Contact Number', 'tel'],
+  ['native', 'Native Place']
+];
+
+const PREF_FIELDS = [
+  ['prefAgeMin', 'Preferred Min Age', 'number'],
+  ['prefAgeMax', 'Preferred Max Age', 'number'],
+  ['prefHeightMin', 'Preferred Min Height (cm)', 'number'],
+  ['prefHeightMax', 'Preferred Max Height (cm)', 'number'],
+  ['prefEdu', 'Preferred Qualification'],
+  ['prefLoc', 'Preferred Location', PREF_LOCATIONS]
+];
+
+function memberToForm(m) {
+  const fam = m?.family || {};
+  const pref = m?.preferences || {};
+  return {
+    name: m?.name ?? '',
+    gender: m?.gender ?? '',
+    dob: m?.dob ? String(m.dob).slice(0, 10) : '',
+    diocese: m?.diocese ?? '',
+    parish: m?.parish ?? '',
+    place: m?.place ?? '',
+    mobile: m?.mobile ?? '',
+    email: m?.email ?? '',
+    height: m?.height ?? '',
+    weight: m?.weight ?? '',
+    bloodGroup: m?.bloodGroup ?? '',
+    community: m?.community ?? '',
+    maritalStatus: m?.maritalStatus ?? '',
+    motherTongue: m?.motherTongue ?? '',
+    languages: m?.languages ?? '',
+    education: m?.education || m?.eduGroup || '',
+    job: m?.job || m?.jobGroup || '',
+    employer: m?.employer ?? '',
+    income: m?.income ?? '',
+    location: m?.location ?? '',
+    father: fam.father ?? '',
+    mother: fam.mother ?? '',
+    familyType: fam.type ?? '',
+    brothers: fam.brothers ?? '',
+    sisters: fam.sisters ?? '',
+    familyPhone: fam.phone ?? '',
+    native: fam.native ?? '',
+    prefAgeMin: pref.ageMin ?? '',
+    prefAgeMax: pref.ageMax ?? '',
+    prefHeightMin: pref.heightMin ?? '',
+    prefHeightMax: pref.heightMax ?? '',
+    prefEdu: pref.education ?? 'Any',
+    prefLoc: pref.location ?? '',
+    interests: Array.isArray(m?.interests) ? m.interests : [],
+    quote: m?.quote ?? '',
+    about: m?.about ?? ''
+  };
+}
 
 function buildVerificationPdfBlob(m, docObj) {
   const esc = (s) => String(s || '—').replace(/[()\\]/g, '');
@@ -105,6 +208,7 @@ async function openMemberDocument(m, docObj, toast) {
 
 export default function Verify() {
   const { id } = useParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const nav = useNavigate();
   const toast = useToast();
   const { data: look } = useAsync(() => api.getLookups(), []);
@@ -112,14 +216,21 @@ export default function Verify() {
   const pending = all?.filter((m) => m.status === 'pending') || [];
   const targetId = id || pending[0]?.id;
   const { data: m, loading, reload, setData } = useAsync(() => (targetId ? api.getMember(targetId) : Promise.resolve(null)), [targetId]);
-  const [form, setForm] = useState({});
+  const [form, setForm] = useState(() => memberToForm(null));
+  const [editing, setEditing] = useState(searchParams.get('edit') === '1');
+  const [saving, setSaving] = useState(false);
   const [checks, setChecks] = useState({});
   const [remarks, setRemarks] = useState('');
   const [holdMonths, setHoldMonths] = useState(2);
   const [holdNote, setHoldNote] = useState('');
+
+  useEffect(() => {
+    setEditing(searchParams.get('edit') === '1');
+  }, [targetId, searchParams]);
+
   useEffect(() => {
     if (!m) return;
-    setForm({ ...Object.fromEntries(FIELDS.map(([k]) => [k, m[k] ?? ''])), about: m.about || '' });
+    setForm(memberToForm(m));
     const done = m.status !== 'pending';
     setChecks({ p0: done, p1: done, p2: done, id: !!m.idProof?.verified, otp: true, parish: done, marital: done });
     setRemarks(m.remarks || ''); setHoldMonths(m.hold?.months || 2); setHoldNote('');
@@ -128,13 +239,205 @@ export default function Verify() {
   if (!all || loading) return <Loading />;
   if (!m) return <Empty icon="fa-solid fa-user-check" title="Nothing to verify">There are no pending registrations. <Link className="wine" to="/admin/members">See all registrations</Link></Empty>;
 
-  const run = async (fn, msg) => { try { const r = await fn(); if (r && r.id) setData(r); else reload(); toast(msg, 3500); adminChanged(); } catch (e) { toast(e.message, 4000); } };
+  const run = async (fn, msg) => {
+    try {
+      const r = await fn();
+      if (r && r.id) setData(r);
+      else reload();
+      toast(msg, 3500);
+      adminChanged();
+      return true;
+    } catch (e) {
+      toast(e.message, 4000);
+      return false;
+    }
+  };
+
   const s = m.status, p = m.payment || {}, h = m.hold, mar = m.marriage;
   const allChecked = Object.values(checks).every(Boolean);
-  const approve = () => { if (!p.paid) return toast('Mark the payment as received before approving'); if (!allChecked) return toast('Tick every photo, the ID proof and all checklist items before approving'); run(() => api.approveMember(m.id), `${m.name} approved – login enabled for 6 months`); };
-  const save = () => run(() => api.updateMember(m.id, { ...form, eduGroup: form.education, jobGroup: form.job, height: +form.height, email: String(form.email).trim().toLowerCase() }), 'Changes saved');
-  const del = async () => { if (!window.confirm(`Delete ${m.name} (${m.id}) permanently? Likes and messages are removed too.`)) return; try { await api.deleteMember(m.id); toast('Account deleted'); adminChanged(); nav(s === 'married' ? '/admin/married' : '/admin/members'); } catch (e) { toast(e.message); } };
-  const chk = (k, onPhoto) => <label className={'toggle' + (onPhoto ? ' chk' : '')}><input type="checkbox" checked={!!checks[k]} onChange={(e) => setChecks({ ...checks, [k]: e.target.checked })} /><span /></label>;
+  const approve = () => {
+    if (!p.paid) return toast('Mark the payment as received before approving');
+    if (!allChecked) return toast('Tick every photo, the ID proof and all checklist items before approving');
+    run(() => api.approveMember(m.id), `${m.name} approved – login enabled for 6 months`);
+  };
+
+  const toNumOrNull = (v) => (v === '' || v === null || v === undefined ? null : Number(v));
+
+  const startEdit = () => {
+    setForm(memberToForm(m));
+    setEditing(true);
+  };
+
+  const cancelEdit = () => {
+    setForm(memberToForm(m));
+    setEditing(false);
+    if (searchParams.get('edit')) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('edit');
+      setSearchParams(next, { replace: true });
+    }
+  };
+
+  const save = async () => {
+    if (!String(form.name || '').trim()) return toast('Full Name is required');
+    if (!String(form.email || '').trim()) return toast('Email is required');
+    setSaving(true);
+    const payload = {
+      name: String(form.name).trim(),
+      gender: form.gender,
+      dob: form.dob,
+      diocese: form.diocese,
+      parish: form.parish,
+      place: String(form.place || '').trim(),
+      mobile: String(form.mobile || '').trim(),
+      email: String(form.email).trim().toLowerCase(),
+      height: toNumOrNull(form.height),
+      weight: toNumOrNull(form.weight),
+      bloodGroup: form.bloodGroup,
+      community: form.community,
+      maritalStatus: form.maritalStatus,
+      motherTongue: form.motherTongue,
+      languages: String(form.languages || '').trim(),
+      education: form.education,
+      eduGroup: form.education,
+      job: form.job,
+      jobGroup: form.job,
+      employer: String(form.employer || '').trim(),
+      income: form.income,
+      location: String(form.location || '').trim(),
+      family: {
+        father: String(form.father || '').trim(),
+        mother: String(form.mother || '').trim(),
+        type: form.familyType,
+        brothers: String(form.brothers || '').trim(),
+        sisters: String(form.sisters || '').trim(),
+        phone: String(form.familyPhone || '').trim(),
+        native: String(form.native || '').trim()
+      },
+      preferences: {
+        ageMin: toNumOrNull(form.prefAgeMin),
+        ageMax: toNumOrNull(form.prefAgeMax),
+        heightMin: toNumOrNull(form.prefHeightMin),
+        heightMax: toNumOrNull(form.prefHeightMax),
+        education: form.prefEdu,
+        location: form.prefLoc
+      },
+      interests: Array.isArray(form.interests) ? form.interests : [],
+      quote: String(form.quote || '').trim(),
+      about: String(form.about || '').trim()
+    };
+    const ok = await run(() => api.updateMember(m.id, payload), 'Profile details saved');
+    setSaving(false);
+    if (ok) {
+      setEditing(false);
+      if (searchParams.get('edit')) {
+        const next = new URLSearchParams(searchParams);
+        next.delete('edit');
+        setSearchParams(next, { replace: true });
+      }
+    }
+  };
+
+  const del = async () => {
+    if (!window.confirm(`Delete ${m.name} (${m.id}) permanently? Likes and messages are removed too.`)) return;
+    try {
+      await api.deleteMember(m.id);
+      toast('Account deleted');
+      adminChanged();
+      nav(s === 'married' ? '/admin/married' : '/admin/members');
+    } catch (e) {
+      toast(e.message);
+    }
+  };
+
+  const chk = (k, onPhoto) => (
+    <label className={'toggle' + (onPhoto ? ' chk' : '')}>
+      <input type="checkbox" checked={!!checks[k]} onChange={(e) => setChecks({ ...checks, [k]: e.target.checked })} />
+      <span />
+    </label>
+  );
+
+  const filteredParishes = (look?.parishList || []).length > 0
+    ? (form.diocese
+      ? look.parishList.filter((x) => !x.diocese || x.diocese.toLowerCase() === form.diocese.toLowerCase()).map((x) => x.name)
+      : look.parishList.map((x) => x.name))
+    : (look?.parishes || []);
+
+  const getSelectOptions = (k, t) => {
+    let dynamicOpts = null;
+    if (k === 'diocese') dynamicOpts = look?.dioceses || [];
+    else if (k === 'parish') dynamicOpts = filteredParishes;
+    else if (k === 'education') dynamicOpts = look?.eduGroups || [];
+    else if (k === 'job') dynamicOpts = look?.jobGroups || [];
+    else if (k === 'prefEdu') dynamicOpts = ['Any', ...(look?.eduGroups || [])];
+    else if (Array.isArray(t)) dynamicOpts = t;
+    if (!dynamicOpts) return null;
+    const curVal = form[k] ?? '';
+    return curVal && !dynamicOpts.includes(curVal) ? [curVal, ...dynamicOpts] : dynamicOpts;
+  };
+
+  const formatReadValue = (k, val) => {
+    if (val === '' || val === null || val === undefined) return '—';
+    if (k === 'dob') return fmt(val);
+    if (k === 'height' || k === 'prefHeightMin' || k === 'prefHeightMax') return `${val} cm`;
+    if (k === 'weight') return `${val} kg`;
+    return String(val);
+  };
+
+  const renderFieldGroup = (fields) => {
+    if (!editing) {
+      return (
+        <div className="v-detail-grid">
+          {fields.map(([k, label]) => (
+            <div key={k} className="v-detail-item">
+              <small>{label}</small>
+              <b>{formatReadValue(k, form[k])}</b>
+            </div>
+          ))}
+        </div>
+      );
+    }
+    return (
+      <div className="grid g3">
+        {fields.map(([k, label, t]) => {
+          const selectOpts = getSelectOptions(k, t);
+          const curVal = form[k] ?? '';
+          return (
+            <div key={k} className="field">
+              <label>{label}</label>
+              {selectOpts ? (
+                <select
+                  className="select"
+                  value={curVal}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (k === 'diocese') setForm({ ...form, diocese: val, parish: '' });
+                    else setForm({ ...form, [k]: val });
+                  }}
+                >
+                  <option value="">Select {label}</option>
+                  {selectOpts.map((o) => <option key={o} value={o}>{o}</option>)}
+                </select>
+              ) : (
+                <input
+                  className="input"
+                  type={typeof t === 'string' ? t : 'text'}
+                  value={curVal}
+                  onChange={(e) => setForm({ ...form, [k]: e.target.value })}
+                />
+              )}
+            </div>
+          );
+        })}
+      </div>
+    );
+  };
+
+  const allInterestOptions = [...new Set([...INTEREST_OPTIONS, ...(form.interests || [])])];
+  const toggleInterest = (item, checked) => {
+    const cur = Array.isArray(form.interests) ? form.interests : [];
+    setForm({ ...form, interests: checked ? [...cur, item] : cur.filter((x) => x !== item) });
+  };
 
   const timeline = [
     ['Registration submitted', m.regDate], p.paid && [`Payment of ₹ ${p.amount} received (${p.mode})`, p.date], ['Photos & ID proof uploaded', m.regDate],
@@ -157,53 +460,148 @@ export default function Verify() {
               </select></div>
           </div>
           {s === 'married' && <Notice type="err" icon="fa-solid fa-ring" style={{ marginBottom: 14 }}>This member reported marriage on {fmt(mar?.reportedAt)}. Verify and delete the account – see the Marriage panel.</Notice>}
-          <div className="section-band">Uploaded Photos <small className="muted" style={{ fontWeight: 400 }}>(minimum 3 required – tick each after checking)</small></div>
+          <div className="section-band">Uploaded Photos <small className="muted" style={{ fontWeight: 400 }}>(minimum 3 required – tick each after checking, or replace any photo)</small></div>
           <div className="v-photos">
-            {(m.photos || []).slice(0, 3).map((ph, i) => <div key={i} className="v-photo"><img src={ph} alt="" /><span>{LABELS[i]}</span>{chk('p' + i, true)}</div>)}
-          </div>
-          <label className="btn btn-outline btn-sm" style={{ marginTop: 12 }}><i className="fa-solid fa-upload" /> Replace “other angle” photo (admin)
-            <input type="file" accept="image/*" hidden onChange={(e) => e.target.files[0] && run(() => api.replacePhoto(m.id, 2, e.target.files[0]), 'Photo replaced by admin')} /></label>
-        </section>
-
-        <section className="panel">
-          <div className="section-band">Personal Details <small className="muted" style={{ fontWeight: 400 }}>– admin can correct any field, then Save</small></div>
-          <div className="grid g3">
-            {FIELDS.map(([k, label, t]) => {
-              const filteredParishes = (look?.parishList || []).length > 0
-                ? (form.diocese
-                  ? look.parishList.filter((p) => !p.diocese || p.diocese.toLowerCase() === form.diocese.toLowerCase()).map((p) => p.name)
-                  : look.parishList.map((p) => p.name))
-                : (look?.parishes || []);
-              const dynamicOpts = k === 'diocese' ? look?.dioceses : k === 'parish' ? filteredParishes : k === 'education' ? look?.eduGroups : k === 'job' ? look?.jobGroups : Array.isArray(t) ? t : null;
-              const curVal = form[k] ?? '';
-              const selectOpts = dynamicOpts
-                ? (curVal && !dynamicOpts.includes(curVal) ? [curVal, ...dynamicOpts] : dynamicOpts)
-                : null;
+            {LABELS.map((lbl, i) => {
+              const ph = m.photos?.[i];
               return (
-                <div key={k} className="field"><label>{label}</label>
-                  {selectOpts ? (
-                    <select
-                      className="select"
-                      value={curVal}
+                <div key={i} className="v-photo">
+                  <img src={ph || '/img/logo.png'} alt={lbl} style={!ph ? { objectFit: 'contain', padding: 24, opacity: 0.45 } : undefined} />
+                  <span>{lbl}</span>
+                  {chk('p' + i, true)}
+                  <label className="v-photo-replace" title={`Replace ${lbl}`}>
+                    <i className="fa-solid fa-camera" /> {ph ? 'Replace' : 'Upload'}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      hidden
                       onChange={(e) => {
-                        const val = e.target.value;
-                        if (k === 'diocese') setForm({ ...form, diocese: val, parish: '' });
-                        else setForm({ ...form, [k]: val });
+                        const file = e.target.files?.[0];
+                        e.target.value = '';
+                        if (file) run(() => api.replacePhoto(m.id, i, file), `${lbl} updated by admin`);
                       }}
-                    >
-                      <option value="">Select {label}</option>
-                      {selectOpts.map((o) => <option key={o} value={o}>{o}</option>)}
-                    </select>
-                  ) : (
-                    <input className="input" type={t || 'text'} value={curVal} onChange={(e) => setForm({ ...form, [k]: e.target.value })} />
-                  )}
+                    />
+                  </label>
                 </div>
               );
             })}
           </div>
-          <div className="field" style={{ marginTop: 14 }}><label>About Me</label><textarea className="input" rows="3" value={form.about || ''} onChange={(e) => setForm({ ...form, about: e.target.value })} /></div>
-          <button className="btn btn-outline btn-sm" style={{ marginTop: 12 }} onClick={save}><i className="fa-solid fa-floppy-disk" /> Save changes</button>
-          <div className="section-band" style={{ marginTop: 16 }}>Identity Proof</div>
+        </section>
+
+        <section className="panel">
+          <div className="v-edit-bar">
+            <div>
+              <h2 className="card-title" style={{ fontSize: 20, margin: 0 }}>
+                <i className="fa-solid fa-user-pen" /> Member Profile Details
+              </h2>
+              <small className="muted">
+                {editing
+                  ? 'Editing all profile fields (password cannot be changed here). Click Save Changes when done.'
+                  : 'Click Edit Details to modify any member field.'}
+              </small>
+            </div>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              {editing ? (
+                <>
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={cancelEdit} disabled={saving}>
+                    <i className="fa-solid fa-xmark" /> Cancel
+                  </button>
+                  <button type="button" className="btn btn-primary btn-sm" onClick={save} disabled={saving}>
+                    <i className="fa-solid fa-floppy-disk" /> {saving ? 'Saving…' : 'Save Changes'}
+                  </button>
+                </>
+              ) : (
+                <button type="button" className="btn btn-primary btn-sm" onClick={startEdit}>
+                  <i className="fa-solid fa-pen-to-square" /> Edit Details
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="section-band">Personal &amp; Contact Details</div>
+          {renderFieldGroup(PERSONAL_FIELDS)}
+
+          <div className="section-band" style={{ marginTop: 18 }}>Physical &amp; Community Details</div>
+          {renderFieldGroup(PHYSICAL_FIELDS)}
+
+          <div className="section-band" style={{ marginTop: 18 }}>Education &amp; Career</div>
+          {renderFieldGroup(CAREER_FIELDS)}
+
+          <div className="section-band" style={{ marginTop: 18 }}>Family Details</div>
+          {renderFieldGroup(FAMILY_FIELDS)}
+
+          <div className="section-band" style={{ marginTop: 18 }}>Partner Preferences</div>
+          {renderFieldGroup(PREF_FIELDS)}
+
+          <div className="section-band" style={{ marginTop: 18 }}>Interests, Quote &amp; About Me</div>
+          {editing ? (
+            <>
+              <div className="field">
+                <label>Interests &amp; Hobbies</label>
+                <div className="chips-select">
+                  {allInterestOptions.map((item) => (
+                    <label key={item}>
+                      <input
+                        type="checkbox"
+                        checked={(form.interests || []).includes(item)}
+                        onChange={(e) => toggleInterest(item, e.target.checked)}
+                      />
+                      <span>{item}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+              <div className="field" style={{ marginTop: 14 }}>
+                <label>Profile Quote</label>
+                <input
+                  className="input"
+                  type="text"
+                  value={form.quote || ''}
+                  onChange={(e) => setForm({ ...form, quote: e.target.value })}
+                />
+              </div>
+              <div className="field" style={{ marginTop: 14 }}>
+                <label>About Me</label>
+                <textarea
+                  className="input"
+                  rows="3"
+                  value={form.about || ''}
+                  onChange={(e) => setForm({ ...form, about: e.target.value })}
+                />
+              </div>
+              <div style={{ display: 'flex', gap: 10, marginTop: 16 }}>
+                <button type="button" className="btn btn-primary btn-sm" onClick={save} disabled={saving}>
+                  <i className="fa-solid fa-floppy-disk" /> {saving ? 'Saving…' : 'Save Changes'}
+                </button>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={cancelEdit} disabled={saving}>
+                  <i className="fa-solid fa-xmark" /> Cancel
+                </button>
+              </div>
+            </>
+          ) : (
+            <div className="v-detail-grid" style={{ gridTemplateColumns: '1fr' }}>
+              <div className="v-detail-item">
+                <small>Interests &amp; Hobbies</small>
+                {(form.interests || []).length > 0 ? (
+                  <div className="v-detail-chips">
+                    {form.interests.map((item) => <span key={item}>{item}</span>)}
+                  </div>
+                ) : (
+                  <b>—</b>
+                )}
+              </div>
+              <div className="v-detail-item">
+                <small>Profile Quote</small>
+                <b>{form.quote || '—'}</b>
+              </div>
+              <div className="v-detail-item">
+                <small>About Me</small>
+                <b style={{ whiteSpace: 'pre-wrap' }}>{form.about || '—'}</b>
+              </div>
+            </div>
+          )}
+
+          <div className="section-band" style={{ marginTop: 20 }}>Identity Proof &amp; Documents</div>
           <div className="idcard"><div className="doc"><i className="fa-regular fa-id-card" /></div>
             <div><b>{m.idProof?.type || 'ID proof'}</b> <span className="muted">• {m.idProof?.file || '—'}</span><p className="muted" style={{ fontSize: 13, margin: '4px 0 8px' }}>Check that the name and date of birth match the form.</p>
               <button
@@ -219,10 +617,42 @@ export default function Verify() {
                   type="file"
                   accept="image/*,.pdf"
                   hidden
-                  onChange={(e) => e.target.files[0] && run(() => api.replaceDocument(m.id, e.target.files[0], 'idProof'), 'ID proof document updated')}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (file) run(() => api.replaceDocument(m.id, file, 'idProof'), 'ID proof document updated');
+                  }}
                 />
               </label>
               <label className="check" style={{ display: 'inline-flex', marginLeft: 14, fontSize: 13 }}><input type="checkbox" checked={!!checks.id} onChange={(e) => { setChecks({ ...checks, id: e.target.checked }); api.setIdVerified(m.id, e.target.checked); }} /> ID verified</label></div></div>
+
+          <div className="idcard" style={{ marginTop: 12 }}><div className="doc"><i className="fa-solid fa-church" /></div>
+            <div><b>Parish Letter / Baptism Cert.</b> <span className="muted">• {m.parishLetter?.file || 'Not uploaded'}</span><p className="muted" style={{ fontSize: 13, margin: '4px 0 8px' }}>Optional letter from parish vicar.</p>
+              {m.parishLetter?.file && (
+                <button
+                  type="button"
+                  className="btn btn-outline btn-sm"
+                  style={{ marginRight: 8 }}
+                  onClick={() => openMemberDocument(m, { ...m.parishLetter, type: 'Parish Letter' }, toast)}
+                >
+                  <i className="fa-regular fa-eye" /> View letter
+                </button>
+              )}
+              <label className="btn btn-outline btn-sm" style={{ cursor: 'pointer' }}>
+                <i className="fa-solid fa-upload" /> {m.parishLetter?.file ? 'Replace Letter' : 'Upload Letter'}
+                <input
+                  type="file"
+                  accept="image/*,.pdf"
+                  hidden
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (file) run(() => api.replaceDocument(m.id, file, 'parishLetter'), 'Parish letter updated');
+                  }}
+                />
+              </label>
+            </div>
+          </div>
         </section>
       </div>
 

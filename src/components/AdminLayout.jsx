@@ -43,7 +43,7 @@ export default function AdminLayout() {
     <div className="admin">
       <div className="adm">
         <aside className="side">
-          <NavLink className="brand" to="/admin"><img src="/img/logo.png" alt="" /><div><div className="t1">FAMILY APOSTOLATE<br />MATRIMONY ADMIN</div><div className="t2">THRISSUR ARCHDIOCESE</div></div></NavLink>
+          <NavLink className="brand" to="/admin"><img src="/img/logo.png" alt="Family Apostolate Matrimony Admin" /></NavLink>
           <div className="sec">MANAGE</div>
           {items.map(([to, ic, label, n, end]) => (
             <NavLink key={to} to={to} end={end} className={({ isActive }) => 'nav-i' + (isActive ? ' on' : '')}>

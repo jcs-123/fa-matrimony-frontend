@@ -185,10 +185,17 @@
 .p-actions .btn{height:44px;border-radius:30px;font-size:15px}
 .side-stack{display:flex;flex-direction:column;gap:14px}
 .side-stack .card{padding:16px 18px}
-.completion{display:flex;align-items:center;gap:18px;border:1px solid var(--line);border-radius:12px;background:#fff;padding:12px 14px;margin-top:10px}
+.completion{display:flex;align-items:center;gap:18px;border:1px solid var(--line);border-radius:12px;background:#fff;padding:12px 14px;margin-top:10px;width:100%;text-align:left;cursor:pointer;transition:border-color .2s,box-shadow .2s}
+.completion:hover{border-color:var(--wine);box-shadow:0 4px 14px rgba(168,18,60,.1)}
 .completion b{color:var(--wine);font-weight:600;font-size:15px;display:block}
 .completion small{color:#1f7a45;font-weight:500;font-size:13.5px}
 .completion>i{margin-left:auto;color:var(--wine)}
+.kv-pending{background:#fff6e6;border:1.5px solid #f0b429;border-radius:10px;padding:7px 10px!important;margin:2px -10px;animation:pendingPulse 1.4s ease-out}
+.pf-pending-highlight{outline:2px solid #f0b429;outline-offset:2px;box-shadow:0 0 0 4px rgba(240,180,41,.2)!important}
+.pending-tag{display:inline-block;background:#fef3c7;color:#92400e;border:1px solid #f59e0b;border-radius:20px;padding:1px 9px;font-size:11.5px;font-weight:600}
+.pending-chip{border:1px solid #e7b4bf;background:#fff;color:var(--wine-dark);border-radius:20px;padding:3px 10px;font-size:12px;font-weight:600;cursor:pointer;transition:.15s}
+.pending-chip:hover,.pending-chip.active{background:var(--wine);color:#fff;border-color:var(--wine)}
+@keyframes pendingPulse{0%{box-shadow:0 0 0 0 rgba(240,180,41,.55)}100%{box-shadow:0 0 0 10px rgba(240,180,41,0)}}
 
 /* profile-details (tabs) */
 .pd-layout{display:grid;grid-template-columns:385px 1fr 340px;gap:16px;margin-top:-6px;padding-bottom:24px;position:relative;z-index:2}

@@ -66,6 +66,7 @@ export default function Members() {
                         <td><Pill status={s} />{m.hold?.status === 'requested' && <><br /><small className="wine" style={{ fontSize: 11.5 }}>Hold requested</small></>}</td>
                         <td><div className="row-acts">
                           <Link className="ibtn" title="View / Verify" to={`/admin/verify/${m.id}`}><i className="fa-regular fa-eye" /></Link>
+                          <Link className="ibtn" title="Edit Profile" to={`/admin/verify/${m.id}?edit=1`}><i className="fa-solid fa-pen-to-square" /></Link>
                           {s === 'pending' && <button className="ibtn ok" title="Approve" onClick={() => act(m, 'approve')}><i className="fa-solid fa-check" /></button>}
                           {s === 'on_hold' && <button className="ibtn ok" title="Release hold (reactivate profile)" onClick={() => act(m, 'release_hold')}><i className="fa-solid fa-play" /></button>}
                           {['expiring', 'expired'].includes(s) && <button className="ibtn" title="Send renewal reminder" onClick={() => act(m, 'notify')}><i className="fa-regular fa-bell" /></button>}

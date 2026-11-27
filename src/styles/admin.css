@@ -4,10 +4,10 @@
 body.admin{background:#fbf2f0}
 .adm{display:grid;grid-template-columns:250px 1fr;min-height:100vh}
 .side{background:linear-gradient(180deg,#8c1235,#6c0f2a);color:#fbe3e8;padding:20px 14px;min-height:100vh;display:flex;flex-direction:column}
-.side .brand{padding:0 6px 18px;border-bottom:1px solid rgba(255,255,255,.15);margin-bottom:14px}
+.side .brand{padding:0 6px 18px;border-bottom:1px solid rgba(255,255,255,.15);margin-bottom:14px;flex-direction:column;align-items:flex-start;gap:10px}
 .side .brand .t1{color:#fff;font-size:13px}
 .side .brand .t2{color:#f5c6d0;font-size:9px;letter-spacing:1.2px}
-.side .brand img{width:44px;height:48px}
+.side .brand img{width:100%;max-width:196px;height:auto;object-fit:contain;background:rgba(255,250,248,.96);padding:6px 10px;border-radius:10px}
 .side a.nav-i{display:flex;align-items:center;gap:12px;padding:11px 14px;border-radius:10px;font-size:14px;margin-bottom:4px;color:#fbe3e8}
 .side a.nav-i i{width:18px;text-align:center}
 .side a.nav-i:hover{background:rgba(255,255,255,.08)}
@@ -93,6 +93,15 @@ body.admin{background:#fbf2f0}
 .v-photo img{width:100%;height:210px;object-fit:cover}
 .v-photo span{position:absolute;left:8px;bottom:8px;background:rgba(255,255,255,.92);font-size:11.5px;padding:3px 10px;border-radius:20px;font-weight:500}
 .v-photo .chk{position:absolute;top:8px;right:8px}
+.v-photo-replace{position:absolute;right:8px;bottom:8px;background:rgba(140,18,53,.9);color:#fff;font-size:11.5px;padding:4px 10px;border-radius:20px;font-weight:500;cursor:pointer;display:inline-flex;align-items:center;gap:5px;transition:background .15s}
+.v-photo-replace:hover{background:#6c0f2a}
+.v-edit-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px;padding-bottom:12px;border-bottom:1px solid var(--line)}
+.v-detail-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 14px}
+.v-detail-item{background:#fffaf9;border:1px solid #f4e2e0;border-radius:10px;padding:9px 12px;min-width:0}
+.v-detail-item small{display:block;font-size:11.5px;color:var(--muted);margin-bottom:2px}
+.v-detail-item b{display:block;font-size:13.5px;font-weight:500;color:var(--ink);word-break:break-word}
+.v-detail-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
+.v-detail-chips span{font-size:12px;background:#fdeceb;color:var(--wine);padding:3px 10px;border-radius:20px;font-weight:500}
 .idcard{border:1px dashed #e7b4bf;border-radius:14px;padding:16px;display:grid;grid-template-columns:120px 1fr;gap:16px;background:#fffafa;align-items:center}
 .idcard .doc{height:80px;border-radius:8px;background:linear-gradient(135deg,#f6d9de,#fdf0ee);display:grid;place-items:center;color:var(--wine);font-size:30px}
 .v-list li{list-style:none;display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-bottom:1px dashed var(--line);font-size:14px}
@@ -114,7 +123,7 @@ body.admin{background:#fbf2f0}
 .rep-head{display:flex;gap:12px;align-items:center;margin-bottom:18px;flex-wrap:wrap}
 .rep-sheet{background:#fff;border:1px solid var(--line);border-radius:18px;padding:26px 30px;box-shadow:var(--shadow)}
 .rep-sheet .letter{display:flex;align-items:center;gap:16px;border-bottom:2px solid var(--wine);padding-bottom:14px;margin-bottom:18px}
-.rep-sheet .letter img{width:60px}
+.rep-sheet .letter img{height:56px;width:auto;max-width:190px;object-fit:contain}
 .rep-sheet .letter h2{font-family:var(--serif);color:var(--wine);font-size:22px}
 .rep-sheet .letter p{font-size:12.5px;color:var(--muted)}
 .rep-sheet .letter .meta{margin-left:auto;text-align:right;font-size:12.5px}
@@ -154,7 +163,8 @@ body.admin{background:#fbf2f0}
 }
 @media (max-width:900px){
   .side{min-height:auto;padding:10px 12px;flex-direction:row;flex-wrap:nowrap;overflow-x:auto;gap:6px;align-items:center}
-  .side .brand{border:0;padding:0 8px 0 0;margin:0;flex:none}
+  .side .brand{border:0;padding:0 8px 0 0;margin:0;flex:none;flex-direction:row;align-items:center}
+  .side .brand img{height:34px;width:auto;max-width:120px;padding:3px 6px}
   .side .brand .t1,.side .brand .t2{display:none}
   .side .sec{display:none}
   .side a.nav-i{flex:none;margin:0;padding:8px 12px;font-size:13px;white-space:nowrap}
@@ -211,7 +221,7 @@ body.admin{background:#fbf2f0}
   .idcard .doc{width:64px;height:64px}
   .enq{grid-template-columns:1fr;gap:8px}
   .modal-form{padding:16px;width:96%}
-  .modal-form .grid.g3,.panel .grid.g3{grid-template-columns:1fr}
+  .modal-form .grid.g3,.panel .grid.g3,.v-detail-grid{grid-template-columns:1fr}
 }
 
 @media (max-width:540px){

@@ -11,8 +11,8 @@ export const Empty = ({ icon = 'fa-regular fa-face-smile', title, children, styl
   <div className="card empty-state" style={style}><i className={icon} /><h3>{title}</h3>{children}</div>
 );
 export const Pill = ({ status }) => <span className={`pill s-${status === 'on_hold' ? 'hold' : status}`}>{STATUS_LABEL[status] || status}</span>;
-export const Kv = ({ icon, k, children }) => (
-  <div className="kv"><i className={icon} /><span className="k">{k}</span><span>{children}</span></div>
+export const Kv = ({ icon, k, children, id, highlight }) => (
+  <div id={id} className={'kv' + (highlight ? ' kv-pending' : '')}><i className={icon} /><span className="k">{k}</span><span>{children}</span></div>
 );
 export const Notice = ({ type = '', icon = 'fa-solid fa-circle-info', children, style }) => (
   <div className={'notice ' + type} style={style}><i className={icon} /><span>{children}</span></div>

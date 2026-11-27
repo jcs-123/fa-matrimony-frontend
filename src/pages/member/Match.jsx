@@ -10,17 +10,18 @@ import { Empty, ErrorBox, Kv, Loading, Modal } from '../../components/ui';
 
 const AGES = [['', 'Any age'], ['21-25', '21 - 25 years'], ['24-30', '24 - 30 years'], ['27-32', '27 - 32 years'], ['30-36', '30 - 36 years']];
 const HEIGHTS = [['', 'Any height'], ['145-160', '145 - 160 cm'], ['155-170', '155 - 170 cm'], ['160-175', '160 - 175 cm'], ['170-190', '170 - 190 cm']];
+const MARITAL_STATUSES = ['Never Married', 'Widowed', 'Annulled'];
 const range = (v, lo, hi) => (v ? v.split('-').map(Number) : [lo, hi]);
 
 export default function Match() {
   const { user, refreshSummary, summary } = useAuth();
   const toast = useToast();
   const { data: look } = useAsync(() => api.getLookups(), []);
-  const [f, setF] = useState({ age: '', eduGroup: '', jobGroup: '', height: '', diocese: '' });
+  const [f, setF] = useState({ age: '', eduGroup: '', jobGroup: '', height: '', diocese: '', maritalStatus: '' });
   const [applied, setApplied] = useState(f);
   const { data: deckData, loading, error } = useAsync(() => {
     const [ageMin, ageMax] = range(applied.age, 18, 80), [heightMin, heightMax] = range(applied.height, 0, 300);
-    return api.discover({ ageMin, ageMax, heightMin, heightMax, eduGroup: applied.eduGroup, jobGroup: applied.jobGroup, diocese: applied.diocese, undecidedOnly: true, sort: 'likedMe' });
+    return api.discover({ ageMin, ageMax, heightMin, heightMax, eduGroup: applied.eduGroup, jobGroup: applied.jobGroup, diocese: applied.diocese, maritalStatus: applied.maritalStatus, undecidedOnly: true, sort: 'likedMe' });
   }, [applied]);
   const [deck, setDeck] = useState([]);
   const [idx, setIdx] = useState(0);
@@ -29,7 +30,15 @@ export default function Match() {
   const [drag, setDrag] = useState(0);
   const [matched, setMatched] = useState(null);
   const start = useRef(null);
-  useEffect(() => { if (deckData) { setDeck(deckData); setIdx(0); } }, [deckData]);
+  useEffect(() => {
+    if (deckData) {
+      const filtered = applied.maritalStatus
+        ? deckData.filter((x) => String(x.maritalStatus || '').trim().toLowerCase() === applied.maritalStatus.toLowerCase())
+        : deckData;
+      setDeck(filtered);
+      setIdx(0);
+    }
+  }, [deckData, applied.maritalStatus]);
   useEffect(() => setPh(0), [idx]);
   const m = deck[idx];
   const photos = useMemo(() => uniquePhotos(m), [m]);
@@ -72,6 +81,7 @@ export default function Match() {
           {Sel({ k: 'jobGroup', label: 'Profession', icon: 'fa-solid fa-briefcase', options: look?.jobGroups || [], any: 'Any Profession' })}
           {Sel({ k: 'height', label: 'Height', icon: 'fa-solid fa-ruler', options: HEIGHTS })}
           {Sel({ k: 'diocese', label: 'Diocese', icon: 'fa-solid fa-church', options: look?.dioceses || [], any: 'Any Diocese' })}
+          {Sel({ k: 'maritalStatus', label: 'Marital Status', icon: 'fa-regular fa-heart', options: MARITAL_STATUSES, any: 'Any Marital Status' })}
           <button className="btn btn-primary btn-block" style={{ marginTop: 14, height: 46 }} onClick={() => setApplied(f)}><i className="fa-solid fa-filter" /> Update Preferences</button>
           <div className="note-card"><i className="fa-solid fa-people-arrows" /><span>You are viewing {user.gender === 'Male' ? 'bride' : 'groom'} profiles. As per Church guidelines, men see women’s profiles and women see men’s profiles.</span></div>
         </aside>

@@ -2,29 +2,33 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { fmt } from '../lib/utils';
+import NotificationsModal from './NotificationsModal';
 
 export const NAV = [['Home', '/'], ['Search', '/search'], ['Magazine', '/magazine'], ['Success Stories', '/stories'], ['About Us', '/about'], ['Location', '/location'], ['Contact', '/contact']];
 
 export function Brand({ footer }) {
   return (
     <Link className="brand" to="/">
-      <img src="/img/logo.png" alt="Family Apostolate logo" />
-      <div>
-        <div className="t1">FAMILY APOSTOLATE<br />THRISSUR ARCHDIOCESE</div>
-        <div className="t2">{footer ? <>Building Families &nbsp;•&nbsp; Building a Holy Tomorrow</> : <>BUILDING FAMILIES &nbsp;•&nbsp; BUILDING A HOLY TOMORROW</>}</div>
-      </div>
+      <img src="/img/logo.png" alt="Family Apostolate Marriage Bureau" />
+      {footer && (
+        <div>
+          <div className="t1">FAMILY APOSTOLATE<br />THRISSUR ARCHDIOCESE</div>
+          <div className="t2">Building Families &nbsp;•&nbsp; Building a Holy Tomorrow</div>
+        </div>
+      )}
     </Link>
   );
 }
 
 export default function Header() {
-  const { isMember, isAdmin, user, summary, logout } = useAuth();
+  const { isMember, isAdmin, user, summary, refreshSummary, logout } = useAuth();
   const [menu, setMenu] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
   const nav = useNavigate();
   const loc = useLocation();
   const ref = useRef();
-  useEffect(() => { setMenu(false); setNavOpen(false); }, [loc.pathname]);
+  useEffect(() => { setMenu(false); setNavOpen(false); setNotifOpen(false); }, [loc.pathname]);
   useEffect(() => {
     const close = (e) => ref.current && !ref.current.contains(e.target) && setMenu(false);
     document.addEventListener('mousedown', close); return () => document.removeEventListener('mousedown', close);
@@ -50,7 +54,9 @@ export default function Header() {
                   <i className="fa-solid fa-rotate" /> Renew Plan
                 </Link>
               ) : (
-                <Link className="bell" to={summary?.unread ? '/chat' : '/my-profile'} title={`${bell} new`}><i className="fa-regular fa-bell" />{bell > 0 && <b>{bell}</b>}</Link>
+                <button type="button" className="bell" onClick={() => setNotifOpen(true)} title={bell > 0 ? `${bell} new notifications` : 'Notifications'} aria-label="Open notifications">
+                  <i className="fa-regular fa-bell" />{bell > 0 && <b>{bell}</b>}
+                </button>
               )}
               <div className={'user-menu' + (menu ? ' open' : '')} ref={ref}>
                 <button className="user-chip" type="button" onClick={() => setMenu((v) => !v)}>
@@ -89,6 +95,14 @@ export default function Header() {
           )}
         </div>
       </div>
+      {isMember && (
+        <NotificationsModal
+          open={notifOpen}
+          onClose={() => setNotifOpen(false)}
+          summary={summary}
+          refreshSummary={refreshSummary}
+        />
+      )}
     </header>
   );
 }
