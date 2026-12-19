@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { Link, useOutletContext } from 'react-router-dom';
 import api from '../../api';
 import { useAsync } from '../../lib/useAsync';
@@ -6,37 +7,86 @@ import { fmt, handleMemberPhotoError, resolveMemberPhoto } from '../../lib/utils
 import { Loading, Pill } from '../../components/ui';
 import { Legend, TrendBars } from './parts';
 
+function buildSummaryFromMembers(list) {
+  if (!Array.isArray(list)) return null;
+  const counts = { active: 0, pending: 0, on_hold: 0, expired: 0, expiring: 0, married: 0, rejected: 0 };
+  const ym = new Date().toISOString().slice(0, 7);
+  let newThisMonth = 0;
+  let holdRequests = 0;
+  let marriedToDelete = 0;
+  for (const m of list) {
+    const st = m.effectiveStatus || m.status || 'pending';
+    counts[st] = (counts[st] || 0) + 1;
+    if ((m.regDate || '').startsWith(ym)) newThisMonth++;
+    if (m.hold?.status === 'requested') holdRequests++;
+    if (m.status === 'married' || st === 'married') marriedToDelete++;
+  }
+  return { total: list.length, counts, newThisMonth, holdRequests, marriedToDelete, openEnquiries: 0, totalStories: 0 };
+}
+
+function buildTrendFromMembers(list, months = 7) {
+  if (!Array.isArray(list)) return null;
+  const now = new Date();
+  const out = [];
+  for (let i = months - 1; i >= 0; i--) {
+    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    const ym = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    const end = new Date(d.getFullYear(), d.getMonth() + 1, 0, 23, 59, 59, 999);
+    const cut = end > now ? now : end;
+    let active = 0, newReg = 0, onHold = 0, inactive = 0;
+    for (const m of list) {
+      const reg = m.regDate ? new Date(m.regDate) : null;
+      if (!reg || isNaN(reg.getTime()) || reg > cut) continue;
+      if ((m.regDate || '').startsWith(ym)) newReg++;
+      const appr = m.approvedDate ? new Date(m.approvedDate) : null;
+      const exp = m.expiryDate ? new Date(m.expiryDate) : null;
+      if (m.status === 'rejected') inactive++;
+      else if (!appr || appr > cut) { /* pending */ }
+      else if (m.status === 'married') { /* married */ }
+      else if (m.status === 'on_hold') onHold++;
+      else if (exp && exp < cut) inactive++;
+      else active++;
+    }
+    out.push({ month: ym, active, newReg, onHold, inactive });
+  }
+  return out;
+}
+
 export default function Dashboard() {
-  const { summary: s } = useOutletContext();
+  const { summary: apiSummary, reloadSummary, members: recent, reloadMembers } = useOutletContext();
   const toast = useToast();
-  const { data: trend } = useAsync(() => api.trend(7).catch(() => []), []);
-  const { data: recent } = useAsync(() => api.listMembers({ sort: 'new' }).catch(() => []), []);
-  const { data: expiring, reload } = useAsync(async () => {
-    const [expList = [], expdList = []] = await Promise.all([
-      api.listMembers({ status: 'expiring' }).catch(() => []),
-      api.listMembers({ status: 'expired' }).catch(() => [])
-    ]);
-    return [...(expList || []), ...(expdList || [])].sort((a, b) => (a?.expiryDate || '').localeCompare(b?.expiryDate || ''));
-  }, []);
-  if (!s) return <Loading />;
-  const c = s.counts;
+  const { data: apiTrend } = useAsync(() => api.trend(7).catch(() => null), [], { initialData: () => api.peekTrend?.(7) });
+  const s = useMemo(() => apiSummary || buildSummaryFromMembers(recent), [apiSummary, recent]);
+  const trend = useMemo(() => {
+    if (Array.isArray(apiTrend) && apiTrend.length > 0) return apiTrend;
+    return buildTrendFromMembers(recent, 7);
+  }, [apiTrend, recent]);
+  const expiring = useMemo(() => {
+    if (!recent) return undefined;
+    return recent
+      .filter((m) => ['expiring', 'expired'].includes(m.effectiveStatus || m.status))
+      .sort((a, b) => (a?.expiryDate || '').localeCompare(b?.expiryDate || ''));
+  }, [recent]);
+  const c = s?.counts || {};
   const notify = async (ids) => {
     try {
       const r = await api.notifyRenewal(ids);
       toast(`Renewal reminder sent to ${r.sent} member${r.sent === 1 ? '' : 's'} (portal, email & SMS)`);
-      reload();
+      api.clearAdminCache?.();
+      reloadMembers?.(true);
+      reloadSummary?.(true);
     } catch (err) {
       toast(err?.message || 'Failed to send notification', 4000);
     }
   };
   const K = [
-    ['/admin/members', 'fa-solid fa-users', '', s.total, 'Total Registrations', `+${s.newThisMonth} this month`],
-    ['/admin/members?status=pending', 'fa-solid fa-hourglass-half', 'k-amber', c.pending || 0, 'Pending Approval'],
-    ['/admin/members?status=active', 'fa-solid fa-user-check', 'k-green', (c.active || 0) + (c.expiring || 0), 'Active Members'],
-    ['/admin/members?status=expiring', 'fa-solid fa-bell', 'k-gold', c.expiring || 0, 'Expiring ≤ 15 days'],
-    ['/admin/holds?status=active', 'fa-solid fa-circle-pause', 'k-blue', c.on_hold || 0, 'On Hold'],
-    ['/admin/members?status=expired', 'fa-solid fa-user-slash', 'k-gray', (c.expired || 0) + (c.rejected || 0), 'Inactive (Expired / Rejected)'],
-    ['/admin/married', 'fa-solid fa-ring', '', c.married || 0, 'Married – to delete']
+    ['/admin/members', 'fa-solid fa-users', '', s ? s.total : '—', 'Total Registrations', s ? `+${s.newThisMonth} this month` : null],
+    ['/admin/members?status=pending', 'fa-solid fa-hourglass-half', 'k-amber', s ? (c.pending || 0) : '—', 'Pending Approval'],
+    ['/admin/members?status=active', 'fa-solid fa-user-check', 'k-green', s ? ((c.active || 0) + (c.expiring || 0)) : '—', 'Active Members'],
+    ['/admin/members?status=expiring', 'fa-solid fa-bell', 'k-gold', s ? (c.expiring || 0) : '—', 'Expiring ≤ 15 days'],
+    ['/admin/holds?status=active', 'fa-solid fa-circle-pause', 'k-blue', s ? (c.on_hold || 0) : '—', 'On Hold'],
+    ['/admin/members?status=expired', 'fa-solid fa-user-slash', 'k-gray', s ? ((c.expired || 0) + (c.rejected || 0)) : '—', 'Inactive (Expired / Rejected)'],
+    ['/admin/married', 'fa-solid fa-ring', '', s ? (c.married || 0) : '—', 'Married – to delete']
   ];
   return (
     <>
@@ -49,15 +99,15 @@ export default function Dashboard() {
           <h2><i className="fa-solid fa-list-check" />Needs Your Attention</h2>
           <div className="tools">
             <Link className="btn btn-outline btn-sm" to="/admin/stories">
-              <i className="fa-solid fa-heart wine" /> Success Stories ({s.totalStories || 0})
+              <i className="fa-solid fa-heart wine" /> Success Stories ({s?.totalStories || 0})
             </Link>
           </div>
         </div>
         <div className="queue-links q4">
-          <Link to="/admin/members?status=pending"><span className="ico"><i className="fa-solid fa-user-check" /></span><div><b>{c.pending || 0}</b><span className="t">Registrations to verify</span></div></Link>
-          <Link to="/admin/holds"><span className="ico"><i className="fa-solid fa-circle-pause" /></span><div><b>{s.holdRequests}</b><span className="t">Hold requests</span></div></Link>
-          <Link to="/admin/married"><span className="ico"><i className="fa-solid fa-ring" /></span><div><b>{s.marriedToDelete}</b><span className="t">Married – delete accounts</span></div></Link>
-          <Link to="/admin/enquiries"><span className="ico"><i className="fa-regular fa-envelope" /></span><div><b>{s.openEnquiries}</b><span className="t">Open enquiries</span></div></Link>
+          <Link to="/admin/members?status=pending"><span className="ico"><i className="fa-solid fa-user-check" /></span><div><b>{s ? (c.pending || 0) : '—'}</b><span className="t">Registrations to verify</span></div></Link>
+          <Link to="/admin/holds"><span className="ico"><i className="fa-solid fa-circle-pause" /></span><div><b>{s ? (s.holdRequests ?? 0) : '—'}</b><span className="t">Hold requests</span></div></Link>
+          <Link to="/admin/married"><span className="ico"><i className="fa-solid fa-ring" /></span><div><b>{s ? (s.marriedToDelete ?? 0) : '—'}</b><span className="t">Married – delete accounts</span></div></Link>
+          <Link to="/admin/enquiries"><span className="ico"><i className="fa-regular fa-envelope" /></span><div><b>{s ? (s.openEnquiries ?? 0) : '—'}</b><span className="t">Open enquiries</span></div></Link>
         </div>
       </section>
 

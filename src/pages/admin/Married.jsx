@@ -8,7 +8,11 @@ import { Loading } from '../../components/ui';
 
 export default function Married() {
   const toast = useToast();
-  const { data: rows, loading, reload } = useAsync(() => api.listMarried(), []);
+  const { data: rows, loading, reload } = useAsync(
+    () => api.listMarried(),
+    [],
+    { initialData: () => api.peekMarried?.() }
+  );
   const run = async (fn, msg) => { try { await fn(); toast(msg, 3500); reload(); adminChanged(); } catch (e) { toast(e.message, 4000); } };
   const del = (m) => window.confirm(`Delete ${m.name} (${m.id}) permanently?\nTheir profile, photos, likes and messages will be removed.`) && run(() => api.deleteMember(m.id), `${m.name}'s account deleted`);
   const restore = (m) => window.confirm(`Restore ${m.name} to active? Use this only if the marriage was reported by mistake.`) && run(() => api.updateMember(m.id, { status: 'active', marriage: null }), `${m.name} restored to active`);

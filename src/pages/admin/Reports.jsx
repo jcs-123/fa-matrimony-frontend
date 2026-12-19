@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react';
+import { useOutletContext } from 'react-router-dom';
 import api from '../../api';
 import { useAsync } from '../../lib/useAsync';
 import { useAuth } from '../../context/AuthContext';
-import { fmt, iso, monthLabel } from '../../lib/utils';
+import { fmt, monthLabel } from '../../lib/utils';
 import { Loading, Pill } from '../../components/ui';
 import { Legend, TrendBars } from './parts';
 
@@ -22,27 +23,163 @@ const MONTH_OPTIONS = [
   { value: '12', label: 'December' }
 ];
 
+function parseDateSafe(s) {
+  if (!s) return null;
+  const d = new Date(s);
+  return isNaN(d.getTime()) ? null : d;
+}
+
+function calcMonthStats(all, ymStr) {
+  const [y, m] = ymStr.split('-').map(Number);
+  const start = new Date(y, m - 1, 1, 0, 0, 0, 0);
+  const end = new Date(y, m, 0, 23, 59, 59, 999);
+  const now = new Date();
+  const cut = end > now ? now : end;
+  const inM = (d) => {
+    if (!d) return false;
+    if (typeof d === 'string' && d.length >= 7) return d.slice(0, 7) === ymStr;
+    const td = parseDateSafe(d);
+    return td && td >= start && td <= end;
+  };
+  const s = { newReg: 0, approved: 0, active: 0, inactive: 0, married: 0, pending: 0, onHold: 0, rejected: 0, expiredIn: 0, revenue: 0, rows: [] };
+  for (const r of all) {
+    const reg = parseDateSafe(r.regDate);
+    if (!reg || reg > cut) continue;
+    if (inM(r.regDate)) s.newReg++;
+    if (r.payment?.paid && inM(r.payment.date || r.regDate)) s.revenue += Number(r.payment.amount) || 500;
+    if (inM(r.approvedDate)) s.approved++;
+    if (inM(r.expiryDate)) s.expiredIn++;
+    const appr = parseDateSafe(r.approvedDate);
+    const exp = parseDateSafe(r.expiryDate);
+    let st = 'active';
+    if (r.status === 'rejected') st = 'rejected';
+    else if (!appr || appr > cut) st = 'pending';
+    else if (r.status === 'married' && parseDateSafe(r.marriage?.reportedAt || r.marriage?.date || appr) <= cut) st = 'married';
+    else if ((r.status === 'on_hold' && (!r.hold?.from || parseDateSafe(r.hold.from) <= cut)) || (r.hold && ['active', 'ended'].includes(r.hold.status) && parseDateSafe(r.hold.from) <= cut && cut < parseDateSafe(r.hold.until))) st = 'on_hold';
+    else if (exp && exp < cut) st = 'expired';
+    if (st === 'active') s.active++;
+    else if (st === 'expired') s.inactive++;
+    else if (st === 'rejected') { s.inactive++; s.rejected++; }
+    else if (st === 'married') s.married++;
+    else if (st === 'pending') s.pending++;
+    else if (st === 'on_hold') s.onHold++;
+    s.rows.push({ id: r.id, name: r.name, gender: r.gender, diocese: r.diocese, regDate: r.regDate, expiryDate: r.expiryDate, paid: !!r.payment?.paid, amount: r.payment?.amount || 500, status: st });
+  }
+  s.rows.sort((a, b) => (b.regDate || '').localeCompare(a.regDate || ''));
+  return s;
+}
+
+function calcReportFromMembers(all, month, year) {
+  if (!Array.isArray(all)) return null;
+  if (year === 'all' && month === 'all') {
+    const s = { newReg: all.length, approved: 0, active: 0, inactive: 0, married: 0, pending: 0, onHold: 0, rejected: 0, expiredIn: 0, revenue: 0, rows: [] };
+    for (const r of all) {
+      if (r.approvedDate) s.approved++;
+      if (r.payment?.paid) s.revenue += Number(r.payment.amount) || 500;
+      const st = r.effectiveStatus || r.status || 'pending';
+      if (st === 'active' || st === 'expiring') s.active++;
+      else if (st === 'expired') { s.inactive++; s.expiredIn++; }
+      else if (st === 'rejected') { s.inactive++; s.rejected++; }
+      else if (st === 'married') s.married++;
+      else if (st === 'pending') s.pending++;
+      else if (st === 'on_hold') s.onHold++;
+      s.rows.push({ id: r.id, name: r.name, gender: r.gender, diocese: r.diocese, regDate: r.regDate, expiryDate: r.expiryDate, paid: !!r.payment?.paid, amount: r.payment?.amount || 500, status: st });
+    }
+    s.rows.sort((a, b) => (b.regDate || '').localeCompare(a.regDate || ''));
+    return s;
+  }
+  if (year !== 'all' && month === 'all') {
+    const y = Number(year) || new Date().getFullYear();
+    const yStr = String(y);
+    const end = new Date(y, 11, 31, 23, 59, 59, 999);
+    const now = new Date();
+    const cut = end > now ? now : end;
+    const inY = (d) => typeof d === 'string' && d.slice(0, 4) === yStr;
+    const s = { newReg: 0, approved: 0, active: 0, inactive: 0, married: 0, pending: 0, onHold: 0, rejected: 0, expiredIn: 0, revenue: 0, rows: [] };
+    for (const r of all) {
+      const reg = parseDateSafe(r.regDate);
+      if (!reg || reg > cut) continue;
+      if (inY(r.regDate)) s.newReg++;
+      if (r.payment?.paid && inY(r.payment.date || r.regDate)) s.revenue += Number(r.payment.amount) || 500;
+      if (inY(r.approvedDate)) s.approved++;
+      if (inY(r.expiryDate)) s.expiredIn++;
+      const st = r.effectiveStatus || r.status || 'pending';
+      if (st === 'active' || st === 'expiring') s.active++;
+      else if (st === 'expired') s.inactive++;
+      else if (st === 'rejected') { s.inactive++; s.rejected++; }
+      else if (st === 'married') s.married++;
+      else if (st === 'pending') s.pending++;
+      else if (st === 'on_hold') s.onHold++;
+      s.rows.push({ id: r.id, name: r.name, gender: r.gender, diocese: r.diocese, regDate: r.regDate, expiryDate: r.expiryDate, paid: !!r.payment?.paid, amount: r.payment?.amount || 500, status: st });
+    }
+    s.rows.sort((a, b) => (b.regDate || '').localeCompare(a.regDate || ''));
+    return s;
+  }
+  const y = year === 'all' ? new Date().getFullYear() : Number(year);
+  return calcMonthStats(all, `${y}-${String(month).padStart(2, '0')}`);
+}
+
+function calcTrendFromMembers(all, year) {
+  if (!Array.isArray(all)) return null;
+  const now = new Date();
+  const monthsList = [];
+  if (year && year !== 'all') {
+    const y = parseInt(year, 10) || now.getFullYear();
+    const maxM = y === now.getFullYear() ? now.getMonth() : 11;
+    for (let m = 0; m <= maxM; m++) monthsList.push(`${y}-${String(m + 1).padStart(2, '0')}`);
+  } else {
+    for (let i = 11; i >= 0; i--) {
+      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+      monthsList.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`);
+    }
+  }
+  return monthsList.map((ym) => {
+    const st = calcMonthStats(all, ym);
+    return { month: ym, active: st.active, newReg: st.newReg, inactive: st.inactive, onHold: st.onHold, married: st.married, revenue: st.revenue, approved: st.approved, pending: st.pending };
+  });
+}
+
 export default function Reports() {
   const { user } = useAuth();
+  const { members } = useOutletContext() || {};
   const currentYear = new Date().getFullYear();
   const [year, setYear] = useState(String(currentYear));
   const [month, setMonth] = useState('all');
 
-  const { data: trend } = useAsync(() => api.trend(undefined, year === 'all' ? undefined : year).catch(() => []), [year]);
+  const { data: apiTrend } = useAsync(
+    () => api.trend(undefined, year === 'all' ? undefined : year).catch(() => null),
+    [year],
+    { initialData: () => api.peekTrend?.(undefined, year === 'all' ? undefined : year) }
+  );
+
+  const trend = useMemo(() => {
+    if (Array.isArray(apiTrend) && apiTrend.length > 0) return apiTrend;
+    return calcTrendFromMembers(members, year) || [];
+  }, [apiTrend, members, year]);
 
   const years = useMemo(() => {
     const set = new Set([String(currentYear), String(currentYear - 1), '2025', '2024']);
     (trend || []).forEach((t) => {
       if (t.month) set.add(t.month.slice(0, 4));
     });
+    (members || []).forEach((m) => {
+      if (m.regDate) set.add(String(m.regDate).slice(0, 4));
+    });
     const sorted = Array.from(set).sort((a, b) => b.localeCompare(a));
     return [
       { value: 'all', label: 'All Years' },
       ...sorted.map((y) => ({ value: y, label: y === String(currentYear) ? `${y} (Current)` : y }))
     ];
-  }, [currentYear, trend]);
+  }, [currentYear, trend, members]);
 
-  const { data: s, loading } = useAsync(() => api.monthlyReport(month, year), [month, year]);
+  const { data: apiReport, loading } = useAsync(
+    () => api.monthlyReport(month, year).catch(() => null),
+    [month, year],
+    { initialData: () => api.peekMonthlyReport?.(month, year) }
+  );
+
+  const localReport = useMemo(() => calcReportFromMembers(members, month, year), [members, month, year]);
+  const s = useMemo(() => (!loading && apiReport) || localReport || apiReport, [apiReport, loading, localReport]);
 
   const displayTrend = useMemo(() => {
     if (!trend || !trend.length) return [];
@@ -121,8 +258,8 @@ export default function Reports() {
           <button className="btn btn-primary btn-sm" onClick={() => window.print()}><i className="fa-solid fa-file-pdf" /> Download PDF</button>
         </div>
       </div>
-      {loading || !s ? <Loading /> : (
-        <div className="rep-sheet">
+      {!s ? <Loading /> : (
+        <div className="rep-sheet" style={loading && !localReport ? { opacity: 0.65, transition: 'opacity .15s' } : undefined}>
           <div className="letter"><img src="/img/logo.png" alt="" />
             <div><h2>Family Apostolate – Thrissur Archdiocese</h2><p>Catholic Matrimony Service • Membership Report</p></div>
             <div className="meta"><b>{label}</b><br /><span className="muted">Generated {fmt(new Date())} by {user?.name}</span></div></div>

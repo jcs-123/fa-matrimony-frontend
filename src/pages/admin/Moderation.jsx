@@ -16,12 +16,14 @@ export default function Moderation() {
 
   const { data: reports, loading: loadingReports, reload: reloadReports } = useAsync(
     () => api.listUserReports(reportStatus),
-    [reportStatus]
+    [reportStatus],
+    { initialData: () => api.peekUserReports?.(reportStatus) }
   );
 
   const { data: blocks, loading: loadingBlocks, reload: reloadBlocks } = useAsync(
     () => api.listBlocks(),
-    []
+    [],
+    { initialData: () => api.peekBlocks?.() }
   );
 
   const handleUpdateStatus = async (reportId, newStatus) => {

@@ -168,8 +168,12 @@ export const STATUS_LABEL = {
   on_hold: 'On Hold', married: 'Married', rejected: 'Rejected'
 };
 
+const compressedMeta = new WeakMap();
+
 export const compressImageFile = (file, max = 1200, quality = 0.8) => new Promise((resolve) => {
   if (!file || !file.type?.startsWith('image/')) return resolve(file);
+  const prev = compressedMeta.get(file);
+  if (prev && prev.max <= max && prev.quality <= quality) return resolve(file);
   const img = new Image();
   const url = URL.createObjectURL(file);
   img.onload = () => {
@@ -183,7 +187,9 @@ export const compressImageFile = (file, max = 1200, quality = 0.8) => new Promis
       (blob) => {
         if (!blob) return resolve(file);
         const outName = file.name ? file.name.replace(/\.[^.]+$/, '.jpg') : 'photo.jpg';
-        resolve(new File([blob], outName, { type: 'image/jpeg', lastModified: Date.now() }));
+        const out = new File([blob], outName, { type: 'image/jpeg', lastModified: Date.now() });
+        compressedMeta.set(out, { max, quality });
+        resolve(out);
       },
       'image/jpeg',
       quality

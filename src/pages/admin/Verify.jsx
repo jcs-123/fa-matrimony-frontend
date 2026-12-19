@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useNavigate, useOutletContext, useParams, useSearchParams } from 'react-router-dom';
 import api from '../../api';
 import { useAsync } from '../../lib/useAsync';
 import { useToast } from '../../context/ToastContext';
@@ -211,11 +211,16 @@ export default function Verify() {
   const [searchParams, setSearchParams] = useSearchParams();
   const nav = useNavigate();
   const toast = useToast();
-  const { data: look } = useAsync(() => api.getLookups(), []);
-  const { data: all } = useAsync(() => api.listMembers({ sort: 'old' }), []);
-  const pending = all?.filter((m) => m.status === 'pending') || [];
+  const { members: rawAll, upsertMember, removeMember, reloadSummary } = useOutletContext();
+  const { data: look } = useAsync(() => api.getLookups(), [], { initialData: () => api.peekLookups?.() });
+  const all = useMemo(() => (rawAll ? [...rawAll].sort((a, b) => (a.regDate || '').localeCompare(b.regDate || '')) : undefined), [rawAll]);
+  const pending = useMemo(() => all?.filter((m) => m.status === 'pending') || [], [all]);
   const targetId = id || pending[0]?.id;
-  const { data: m, loading, reload, setData } = useAsync(() => (targetId ? api.getMember(targetId) : Promise.resolve(null)), [targetId]);
+  const { data: m, loading, reload, setData } = useAsync(
+    () => (targetId ? api.getMember(targetId) : Promise.resolve(null)),
+    [targetId],
+    { initialData: () => (targetId ? api.peekMember?.(targetId) : undefined) }
+  );
   const [form, setForm] = useState(() => memberToForm(null));
   const [editing, setEditing] = useState(searchParams.get('edit') === '1');
   const [saving, setSaving] = useState(false);
@@ -236,16 +241,20 @@ export default function Verify() {
     setRemarks(m.remarks || ''); setHoldMonths(m.hold?.months || 2); setHoldNote('');
   }, [m]);
 
-  if (!all || loading) return <Loading />;
+  if ((!id && !all) || (!m && loading)) return <Loading />;
   if (!m) return <Empty icon="fa-solid fa-user-check" title="Nothing to verify">There are no pending registrations. <Link className="wine" to="/admin/members">See all registrations</Link></Empty>;
 
   const run = async (fn, msg) => {
     try {
       const r = await fn();
-      if (r && r.id) setData(r);
-      else reload();
+      if (r && r.id) {
+        setData(r);
+        upsertMember?.(r);
+      } else {
+        reload();
+      }
       toast(msg, 3500);
-      adminChanged();
+      reloadSummary?.(true);
       return true;
     } catch (e) {
       toast(e.message, 4000);
@@ -342,8 +351,9 @@ export default function Verify() {
     if (!window.confirm(`Delete ${m.name} (${m.id}) permanently? Likes and messages are removed too.`)) return;
     try {
       await api.deleteMember(m.id);
+      removeMember?.(m.id);
+      reloadSummary?.(true);
       toast('Account deleted');
-      adminChanged();
       nav(s === 'married' ? '/admin/married' : '/admin/members');
     } catch (e) {
       toast(e.message);
@@ -448,16 +458,18 @@ export default function Verify() {
   ].filter(Boolean);
 
   return (
-    <div className="verify">
+    <div className="verify" style={loading && targetId && m.id !== targetId ? { opacity: 0.65, transition: 'opacity .15s' } : undefined}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
         <section className="panel">
           <div className="panel-h">
             <div className="who"><img src={resolveMemberPhoto(m.photos?.[0])} onError={handleMemberPhotoError(m.photos?.[0])} alt="" style={{ width: 64, height: 64 }} /><div><b style={{ fontFamily: 'var(--serif)', fontSize: 24, color: 'var(--wine)' }}>{m.name}</b><small>{m.id} • {m.gender}, {m.age} yrs • Registered {fmt(m.regDate)}</small></div></div>
             <div className="tools"><Pill status={s} />
-              <select className="select" value={m.id} onChange={(e) => nav(`/admin/verify/${e.target.value}`)} style={{ minWidth: 230 }}>
-                <optgroup label={`Pending (${pending.length})`}>{pending.map((x) => <option key={x.id} value={x.id}>{x.name} – {x.id}</option>)}</optgroup>
-                <optgroup label="All members">{all.filter((x) => x.status !== 'pending').map((x) => <option key={x.id} value={x.id}>{x.name} – {STATUS_LABEL[x.status]}</option>)}</optgroup>
-              </select></div>
+              {all && (
+                <select className="select" value={m.id} onChange={(e) => nav(`/admin/verify/${e.target.value}`)} style={{ minWidth: 230 }}>
+                  <optgroup label={`Pending (${pending.length})`}>{pending.map((x) => <option key={x.id} value={x.id}>{x.name} – {x.id}</option>)}</optgroup>
+                  <optgroup label="All members">{all.filter((x) => x.status !== 'pending').map((x) => <option key={x.id} value={x.id}>{x.name} – {STATUS_LABEL[x.status]}</option>)}</optgroup>
+                </select>
+              )}</div>
           </div>
           {s === 'married' && <Notice type="err" icon="fa-solid fa-ring" style={{ marginBottom: 14 }}>This member reported marriage on {fmt(mar?.reportedAt)}. Verify and delete the account – see the Marriage panel.</Notice>}
           <div className="section-band">Uploaded Photos <small className="muted" style={{ fontWeight: 400 }}>(minimum 3 required – tick each after checking, or replace any photo)</small></div>

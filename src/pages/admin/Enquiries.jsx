@@ -11,7 +11,11 @@ import { Seg } from './parts';
 export default function Enquiries() {
   const toast = useToast();
   const [status, setStatus] = useState('open');
-  const { data: rows, loading, reload } = useAsync(() => api.listEnquiries(status), [status]);
+  const { data: rows, loading, reload } = useAsync(
+    () => api.listEnquiries(status),
+    [status],
+    { initialData: () => api.peekEnquiries?.(status) }
+  );
   const toggle = async (x) => { await api.updateEnquiry(x.id, { status: x.status === 'open' ? 'closed' : 'open' }); toast(x.status === 'open' ? 'Marked as resolved' : 'Reopened'); reload(); adminChanged(); };
   return (
     <section className="panel">

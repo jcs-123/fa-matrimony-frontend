@@ -66,7 +66,22 @@ const TABS = [
 
 export default function Lookups() {
   const toast = useToast();
-  const { data: look, loading, error, reload, setData } = useAsync(() => api.getLookups(), []);
+  const { data: look, loading, error, reload, setData } = useAsync(
+    () => api.getLookups(),
+    [],
+    { initialData: () => api.peekLookups?.() }
+  );
+  const refreshDb = async () => {
+    setBusy(true);
+    try {
+      const fresh = await api.getLookups(true);
+      setData(fresh);
+    } catch (err) {
+      toast(err.message || 'Could not refresh', 4000);
+    } finally {
+      setBusy(false);
+    }
+  };
   const [tab, setTab] = useState('all');
   const [newInputs, setNewInputs] = useState({ jobGroups: '', parishes: '', eduGroups: '', dioceses: '' });
   const [parishDiocese, setParishDiocese] = useState('');
@@ -197,7 +212,7 @@ export default function Lookups() {
           <h2><i className="fa-solid fa-database" />Manage Dropdown Master Data (MongoDB)</h2>
           <div className="lookups-controls">
             <Seg value={tab} onChange={setTab} options={TABS} />
-            <button type="button" className="btn btn-outline btn-sm lookups-refresh-btn" onClick={reload} disabled={busy}>
+            <button type="button" className="btn btn-outline btn-sm lookups-refresh-btn" onClick={refreshDb} disabled={busy}>
               <i className="fa-solid fa-rotate" /> Refresh DB
             </button>
           </div>

@@ -16,7 +16,7 @@ export default function Search() {
   const { user, refreshSummary } = useAuth();
   const toast = useToast();
   const [sp] = useSearchParams();
-  const { data: look } = useAsync(() => api.getLookups(), []);
+  const { data: look } = useAsync(() => api.getLookups(), [], { initialData: () => api.peekLookups?.() });
   const initAge = sp.get('ageMin') || sp.get('ageMax') ? `${sp.get('ageMin') || 18}-${sp.get('ageMax') || 80}` : '18-80';
   const [form, setForm] = useState({ age: initAge, height: '0-300', eduGroup: sp.get('eduGroup') || '', jobGroup: sp.get('jobGroup') || '', diocese: sp.get('diocese') || '', maritalStatus: sp.get('maritalStatus') || '' });
   const [applied, setApplied] = useState(form);

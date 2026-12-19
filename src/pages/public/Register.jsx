@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../../api';
 import { useAsync } from '../../lib/useAsync';
@@ -23,7 +23,7 @@ const REQUIRED = { 1: ['name', 'gender', 'dob', 'diocese', 'place', 'parish', 'e
 
 export default function Register() {
   const toast = useToast();
-  const { data: look } = useAsync(() => api.getLookups(), []);
+  const { data: look } = useAsync(() => api.getLookups(), [], { initialData: () => api.peekLookups?.() });
   const [step, setStep] = useState(1);
   const [f, setF] = useState(INIT);
   const [files, setFiles] = useState({});
@@ -43,6 +43,7 @@ export default function Register() {
     }
   };
   const previews = useMemo(() => Object.fromEntries(Object.entries(files).map(([k, v]) => [k, v?.type?.startsWith('image/') ? URL.createObjectURL(v) : null])), [files]);
+  useEffect(() => () => Object.values(previews).forEach((u) => u && URL.revokeObjectURL(u)), [previews]);
   const dioceses = useMemo(() => [['', 'Select Diocese'], ...(look?.dioceses || [])], [look?.dioceses]);
   const parishes = useMemo(() => {
     const pList = look?.parishList || [];
@@ -104,7 +105,7 @@ export default function Register() {
     <label key={k} className={'drop' + (files[k] ? ' filled' : '') + (bad.includes(k) ? ' invalid' : '')}>
       {previews[k] && <img className="preview" src={previews[k]} alt="" />}
       <i className={icon} /><b>{files[k] && !previews[k] ? '✓ ' + files[k].name : title}</b>{hint}
-      <input type="file" accept={k === 'idProof' || k === 'parishLetter' ? 'image/*,.pdf' : 'image/*'} onChange={async (e) => { const f0 = e.target.files[0]; if (!f0) return; const cf = f0.type?.startsWith('image/') ? await compressImageFile(f0, 1200, 0.82) : f0; setFiles((prev) => ({ ...prev, [k]: cf })); }} />
+      <input type="file" accept={k === 'idProof' || k === 'parishLetter' ? 'image/*,.pdf' : 'image/*'} onChange={async (e) => { const f0 = e.target.files[0]; if (!f0) return; const isDoc = k === 'idProof' || k === 'parishLetter'; const cf = f0.type?.startsWith('image/') ? await compressImageFile(f0, isDoc ? 1000 : 800, 0.75) : f0; setFiles((prev) => ({ ...prev, [k]: cf })); }} />
     </label>
   );
 

@@ -1,39 +1,98 @@
-import { useEffect, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useOutletContext, useSearchParams } from 'react-router-dom';
 import api from '../../api';
 import { useAsync } from '../../lib/useAsync';
 import { useToast } from '../../context/ToastContext';
 import { adminChanged } from '../../components/AdminLayout';
 import { fmt, handleMemberPhotoError, resolveMemberPhoto } from '../../lib/utils';
-import { ErrorBox, Loading, Modal, Pill } from '../../components/ui';
+import { ErrorBox, Modal, Pill } from '../../components/ui';
 import { Seg } from './parts';
 
 const FILTERS = [['all', 'All'], ['pending', 'Pending'], ['active', 'Active'], ['expiring', 'Expiring'], ['on_hold', 'On Hold'], ['expired', 'Expired'], ['married', 'Married'], ['rejected', 'Rejected']];
 const PER = 10;
+const PAGE_WINDOW = 5;
 
 export default function Members() {
   const toast = useToast();
+  const {
+    members: allRows,
+    membersLoading: loading,
+    membersError: error,
+    reloadMembers,
+    upsertMember,
+    removeMember,
+    reloadSummary
+  } = useOutletContext();
   const [sp, setSp] = useSearchParams();
   const status = sp.get('status') || 'all';
   const [q, setQ] = useState('');
   const [sort, setSort] = useState('new');
   const [page, setPage] = useState(0);
   const [addOpen, setAddOpen] = useState(false);
-  const { data: rows, loading, error, reload } = useAsync(() => api.listMembers({ status, q, sort }), [status, q, sort]);
+
+  const rows = useMemo(() => {
+    if (!allRows) return undefined;
+    const term = q.trim().toLowerCase();
+    let list = allRows.filter((m) => {
+      const s = m.effectiveStatus || m.status;
+      if (status !== 'all' && s !== status) return false;
+      if (!term) return true;
+      return [m.name, m.id, m.diocese, m.parish, m.place, m.email, m.mobile, m.location]
+        .some((v) => v && String(v).toLowerCase().includes(term));
+    });
+    if (sort === 'old') {
+      list = [...list].sort((a, b) => (a.regDate || '').localeCompare(b.regDate || ''));
+    }
+    return list;
+  }, [allRows, status, q, sort]);
+
   useEffect(() => setPage(0), [status, q, sort]);
+
   const act = async (m, a) => {
     try {
-      if (a === 'approve') { await api.approveMember(m.id); toast(`${m.name} approved – valid for 6 months`); }
-      if (a === 'notify') { const r = await api.notifyRenewal([m.id]); toast(r?.message || `Renewal reminder email sent to ${m.name}`); }
-      if (a === 'renew') { await api.renewMember(m.id); toast(`${m.name} renewed for 6 months`); }
-      if (a === 'married') { if (!window.confirm(`Mark ${m.name} as married? The profile will be hidden and moved to “Married – Delete”.`)) return; await api.markMarried(m.id); toast(`${m.name} moved to Married – Delete`); }
-      if (a === 'release_hold') { if (!window.confirm(`Release hold on ${m.name}'s account and reactivate profile now?`)) return; await api.releaseHold(m.id); toast(`Hold released for ${m.name} – profile reactivated`); }
-      if (a === 'delete') { if (!window.confirm(`Delete ${m.name} (${m.id}) permanently? Likes and messages are removed too.`)) return; await api.deleteMember(m.id); toast('Account deleted'); }
-      reload(); adminChanged();
+      if (a === 'approve') {
+        const res = await api.approveMember(m.id);
+        upsertMember?.(res?.id ? res : { ...m, status: 'active', effectiveStatus: 'active' });
+        toast(`${m.name} approved – valid for 6 months`);
+      }
+      if (a === 'notify') {
+        const r = await api.notifyRenewal([m.id]);
+        toast(r?.message || `Renewal reminder email sent to ${m.name}`);
+      }
+      if (a === 'renew') {
+        const res = await api.renewMember(m.id);
+        upsertMember?.(res?.id ? res : { ...m, status: 'active', effectiveStatus: 'active' });
+        toast(`${m.name} renewed for 6 months`);
+      }
+      if (a === 'married') {
+        if (!window.confirm(`Mark ${m.name} as married? The profile will be hidden and moved to “Married – Delete”.`)) return;
+        const res = await api.markMarried(m.id);
+        upsertMember?.(res?.id ? res : { ...m, status: 'married', effectiveStatus: 'married' });
+        toast(`${m.name} moved to Married – Delete`);
+      }
+      if (a === 'release_hold') {
+        if (!window.confirm(`Release hold on ${m.name}'s account and reactivate profile now?`)) return;
+        const res = await api.releaseHold(m.id);
+        upsertMember?.(res?.id ? res : { ...m, status: 'active', effectiveStatus: 'active', hold: null });
+        toast(`Hold released for ${m.name} – profile reactivated`);
+      }
+      if (a === 'delete') {
+        if (!window.confirm(`Delete ${m.name} (${m.id}) permanently? Likes and messages are removed too.`)) return;
+        await api.deleteMember(m.id);
+        removeMember?.(m.id);
+        toast('Account deleted');
+      }
+      reloadSummary?.(true);
     } catch (e) { toast(e.message, 4000); }
   };
-  const pages = Math.max(1, Math.ceil((rows?.length || 0) / PER));
-  const shown = rows?.slice(page * PER, (page + 1) * PER) || [];
+
+  const total = rows?.length || 0;
+  const pages = Math.max(1, Math.ceil(total / PER));
+  const currentPage = Math.min(page, pages - 1);
+  const windowStart = Math.floor(currentPage / PAGE_WINDOW) * PAGE_WINDOW;
+  const windowEnd = Math.min(pages, windowStart + PAGE_WINDOW);
+  const pageNumbers = Array.from({ length: windowEnd - windowStart }, (_, i) => windowStart + i);
+  const shown = rows?.slice(currentPage * PER, (currentPage + 1) * PER) || [];
 
   return (
     <>
@@ -44,22 +103,35 @@ export default function Members() {
           <div className="tools">
             <div style={{ position: 'relative' }}><i className="fa-solid fa-magnifying-glass" style={{ position: 'absolute', left: 12, top: 11, color: 'var(--muted)' }} /><input className="input" style={{ paddingLeft: 34, width: 230 }} placeholder="Search name, ID, diocese…" value={q} onChange={(e) => setQ(e.target.value)} /></div>
             <select className="select" value={sort} onChange={(e) => setSort(e.target.value)}><option value="new">Newest registration first</option><option value="old">Oldest registration first</option></select>
+            <button type="button" className="btn btn-outline btn-sm" title="Refresh registrations" disabled={loading} onClick={() => reloadMembers?.(true)}><i className={'fa-solid fa-rotate' + (loading ? ' fa-spin' : '')} /></button>
             <button className="btn btn-primary btn-sm" onClick={() => setAddOpen(true)}><i className="fa-solid fa-user-plus" /> Add Member</button>
           </div>
         </div>
-        {error ? <ErrorBox error={error} /> : loading && !rows ? <Loading /> : (
+        {error && !rows ? <ErrorBox error={error} /> : (
           <div className="tbl-wrap">
             <table className="tbl">
               <thead><tr><th>Member</th><th className="sortable" onClick={() => setSort(sort === 'new' ? 'old' : 'new')}>Registered On<i className={sort === 'new' ? 'fa-solid fa-arrow-down-wide-short' : 'fa-solid fa-arrow-up-short-wide'} /></th><th>Diocese</th><th>Payment</th><th>Subscription Ends</th><th>Status</th><th>Actions</th></tr></thead>
               <tbody>
-                {shown.length === 0 ? (
+                {!rows ? (
+                  Array.from({ length: 5 }, (_, idx) => (
+                    <tr key={idx} className="skel-row">
+                      <td><div className="who"><span className="skel-av" /><div><span className="skel-line w140" /><span className="skel-line w90" /></div></div></td>
+                      <td><span className="skel-line w90" /></td>
+                      <td><span className="skel-line w110" /></td>
+                      <td><span className="skel-line w90" /></td>
+                      <td><span className="skel-line w90" /></td>
+                      <td><span className="skel-line w70" /></td>
+                      <td><span className="skel-line w90" /></td>
+                    </tr>
+                  ))
+                ) : shown.length === 0 ? (
                   <tr><td colSpan={7} className="muted" style={{ textAlign: 'center', padding: '24px' }}>No registrations found.</td></tr>
                 ) : (
                   shown.map((m) => {
                     const s = m.effectiveStatus || m.status;
                     return (
                       <tr key={m.id}>
-                        <td><div className="who"><img src={resolveMemberPhoto(m.photos?.[0])} onError={handleMemberPhotoError(m.photos?.[0])} alt="" /><div><b>{m.name}</b><small>{m.id} • {m.gender}, {m.age}</small></div></div></td>
+                        <td><div className="who"><img src={resolveMemberPhoto(m.photos?.[0])} onError={handleMemberPhotoError(m.photos?.[0])} loading="lazy" decoding="async" alt="" /><div><b>{m.name}</b><small>{m.id} • {m.gender}, {m.age}</small></div></div></td>
                         <td>{fmt(m.regDate)}</td><td>{m.diocese}</td>
                         <td>{m.payment?.paid ? <span className="p-paid"><i className="fa-solid fa-circle-check" /> ₹{m.payment.amount} · {m.payment.mode}</span> : <span className="p-unpaid"><i className="fa-solid fa-circle-xmark" /> Unpaid</span>}</td>
                         <td>{fmt(m.expiryDate)}{m.daysLeft !== null && m.daysLeft !== undefined && !['married', 'rejected'].includes(s) && <><br /><small className="muted">{s === 'on_hold' ? `on hold till ${fmt(m.hold?.until)}` : m.daysLeft < 0 ? `${-m.daysLeft} days ago` : `${m.daysLeft} days left`}</small></>}</td>
@@ -83,20 +155,70 @@ export default function Members() {
           </div>
         )}
         <div className="tbl-foot">
-          <span>Showing <b>{rows?.length ? `${page * PER + 1}–${Math.min(rows.length, (page + 1) * PER)}` : 0}</b> of <b>{rows?.length || 0}</b> registrations</span>
-          <div className="pager" style={{ margin: 0 }}>{Array.from({ length: pages }, (_, i) => <a key={i} href="#p" className={i === page ? 'on' : ''} onClick={(e) => { e.preventDefault(); setPage(i); }}>{i + 1}</a>)}</div>
+          <span>Showing <b>{total ? `${currentPage * PER + 1}–${Math.min(total, (currentPage + 1) * PER)}` : 0}</b> of <b>{total}</b> registrations</span>
+          <div className="pager" style={{ margin: 0 }}>
+            {pages > PAGE_WINDOW && (
+              <button
+                type="button"
+                className="pg-wide"
+                disabled={windowStart === 0}
+                title="Previous 5 pages"
+                onClick={() => setPage(Math.max(0, windowStart - PAGE_WINDOW))}
+              >
+                <i className="fa-solid fa-angles-left" /> Prev 5
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={currentPage === 0}
+              title="Previous page"
+              aria-label="Previous page"
+              onClick={() => setPage(Math.max(0, currentPage - 1))}
+            >
+              <i className="fa-solid fa-chevron-left" />
+            </button>
+            {pageNumbers.map((i) => (
+              <button
+                key={i}
+                type="button"
+                className={i === currentPage ? 'on' : ''}
+                onClick={() => setPage(i)}
+              >
+                {i + 1}
+              </button>
+            ))}
+            <button
+              type="button"
+              disabled={currentPage >= pages - 1}
+              title="Next page"
+              aria-label="Next page"
+              onClick={() => setPage(Math.min(pages - 1, currentPage + 1))}
+            >
+              <i className="fa-solid fa-chevron-right" />
+            </button>
+            {pages > PAGE_WINDOW && (
+              <button
+                type="button"
+                className="pg-wide"
+                disabled={windowEnd >= pages}
+                title="Next 5 pages"
+                onClick={() => setPage(windowEnd)}
+              >
+                Next 5 <i className="fa-solid fa-angles-right" />
+              </button>
+            )}
+          </div>
           <span><i className="fa-solid fa-circle-info wine" /> Subscription = 6 months from approval (extended by any hold). Expired, married &amp; rejected accounts can be deleted.</span>
         </div>
       </section>
-      <AddMember open={addOpen} onClose={() => setAddOpen(false)} onSaved={() => { setAddOpen(false); setSp({ status: 'pending' }); reload(); adminChanged(); }} />
+      {addOpen && <AddMember open={addOpen} onClose={() => setAddOpen(false)} onSaved={() => { setAddOpen(false); setSp({ status: 'pending' }); reloadMembers?.(true); adminChanged(); }} />}
     </>
   );
 }
 
 function AddMember({ open, onClose, onSaved }) {
   const toast = useToast();
-  const { data: look, reload: reloadLookups } = useAsync(() => api.getLookups(), []);
-  useEffect(() => { if (open) reloadLookups(); }, [open, reloadLookups]);
+  const { data: look } = useAsync(() => api.getLookups(), [], { initialData: () => api.peekLookups?.() });
   const blank = { name: '', gender: 'Male', dob: '', diocese: '', parish: '', place: '', mobile: '', email: '', password: 'welcome123', eduGroup: '', job: '', height: '', paid: false };
   const [f, setF] = useState(blank);
   const [photos, setPhotos] = useState([]);

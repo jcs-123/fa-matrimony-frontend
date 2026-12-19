@@ -59,9 +59,17 @@ export default function Stories() {
   };
 
   // Load all stories from DB
-  const { data: stories, loading, reload: reloadStories } = useAsync(() => api.listAdminStories(), []);
+  const { data: stories, loading, reload: reloadStories } = useAsync(
+    () => api.listAdminStories(),
+    [],
+    { initialData: () => api.peekAdminStories?.() }
+  );
   // Load enquiries for pending story submissions
-  const { data: enquiries, reload: reloadEnquiries } = useAsync(() => api.listEnquiries('all'), []);
+  const { data: enquiries, reload: reloadEnquiries } = useAsync(
+    () => api.listEnquiries('all'),
+    [],
+    { initialData: () => api.peekEnquiries?.('all') }
+  );
 
   const storySubmissions = (enquiries || []).filter((e) => e.type === 'story' && e.status === 'open');
 

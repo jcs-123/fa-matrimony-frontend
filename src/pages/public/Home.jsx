@@ -10,7 +10,7 @@ export default function Home() {
   const { user, isMember } = useAuth();
   const { data: stories = [] } = useAsync(() => api.getStories(), []);
   const { data: articles = [] } = useAsync(() => api.getArticles(), []);
-  const { data: look } = useAsync(() => api.getLookups(), []);
+  const { data: look } = useAsync(() => api.getLookups(), [], { initialData: () => api.peekLookups?.() });
   const { data: stats } = useAsync(() => api.getPublicStats(), []);
   const [off, setOff] = useState(0);
   const [q, setQ] = useState({ ageMin: '', ageMax: '', eduGroup: '', jobGroup: '', diocese: '' });

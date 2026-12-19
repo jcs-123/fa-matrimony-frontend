@@ -12,7 +12,11 @@ export default function Holds() {
   const toast = useToast();
   const [sp, setSp] = useSearchParams();
   const status = sp.get('status') || 'requested';
-  const { data: rows, loading, reload } = useAsync(() => api.listHolds(status), [status]);
+  const { data: rows, loading, reload } = useAsync(
+    () => api.listHolds(status),
+    [status],
+    { initialData: () => api.peekHolds?.(status) }
+  );
   const [months, setMonths] = useState({});
   const [notes, setNotes] = useState({});
   const run = async (fn, msg) => { try { await fn(); toast(msg, 3500); reload(); adminChanged(); } catch (e) { toast(e.message, 4000); } };

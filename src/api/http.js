@@ -9,10 +9,134 @@ const BASE = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '');
 let token = null;
 const profileCache = new Map();
 const inFlightProfiles = new Map();
+const getCache = new Map();
+const inFlightGet = new Map();
+const LOOKUPS_STORAGE_KEY = 'fa_lookups_cache_v1';
+const ADMIN_SUMMARY_STORAGE_KEY = 'fa_admin_summary_cache_v1';
+const ADMIN_MEMBERS_STORAGE_KEY = 'fa_admin_members_cache_v1';
+const LOOKUPS_TTL = 5 * 60 * 1000;
+const ADMIN_CACHE_TTL = 2 * 60 * 1000;
+const PUBLIC_CACHE_TTL = 60 * 1000;
+
+function readAdminSession(storageKey, maxAge = ADMIN_CACHE_TTL) {
+  try {
+    if (!token) return undefined;
+    const raw = sessionStorage.getItem(storageKey);
+    if (!raw) return undefined;
+    const parsed = JSON.parse(raw);
+    if (parsed?.token === token && parsed?.data !== undefined && Date.now() - (parsed.ts || 0) < maxAge) {
+      return parsed;
+    }
+  } catch { /* ignore */ }
+  return undefined;
+}
+
+function slimMemberForStorage(m) {
+  if (!m || typeof m !== 'object') return m;
+  const firstPhoto = Array.isArray(m.photos) && m.photos[0] ? m.photos[0] : null;
+  const safePhoto = firstPhoto && (!String(firstPhoto).startsWith('data:') || String(firstPhoto).length < 40000) ? [firstPhoto] : [];
+  return {
+    id: m.id,
+    name: m.name,
+    gender: m.gender,
+    age: m.age,
+    regDate: m.regDate,
+    approvedDate: m.approvedDate,
+    expiryDate: m.expiryDate,
+    daysLeft: m.daysLeft,
+    diocese: m.diocese,
+    parish: m.parish,
+    place: m.place,
+    email: m.email,
+    mobile: m.mobile,
+    location: m.location,
+    status: m.status,
+    effectiveStatus: m.effectiveStatus,
+    payment: m.payment,
+    hold: m.hold,
+    marriage: m.marriage,
+    photos: safePhoto
+  };
+}
+
+function writeAdminSession(storageKey, data) {
+  try {
+    if (!token || data === undefined) {
+      sessionStorage.removeItem(storageKey);
+      return;
+    }
+    const payload = storageKey === ADMIN_MEMBERS_STORAGE_KEY && Array.isArray(data)
+      ? data.map(slimMemberForStorage)
+      : data;
+    sessionStorage.setItem(storageKey, JSON.stringify({ token, data: payload, ts: Date.now() }));
+  } catch {
+    try { sessionStorage.removeItem(storageKey); } catch { /* ignore */ }
+  }
+}
 
 export class ApiError extends Error { constructor(message, status = 400, data) { super(message); this.status = status; this.data = data; } }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function buildCacheKey(path, query, scope = 'auth') {
+  const qs = query
+    ? Object.entries(query)
+        .filter(([, v]) => v !== undefined && v !== null && v !== '')
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([k, v]) => `${k}=${encodeURIComponent(v)}`)
+        .join('&')
+    : '';
+  const prefix = scope === 'public' ? 'public' : (token || 'anon');
+  return `${prefix}:${path}${qs ? `?${qs}` : ''}`;
+}
+
+function peekCache(path, query, scope = 'auth') {
+  return getCache.get(buildCacheKey(path, query, scope))?.data;
+}
+
+function setCacheEntry(path, query, data, scope = 'auth') {
+  getCache.set(buildCacheKey(path, query, scope), { data, ts: Date.now() });
+  return data;
+}
+
+function invalidateCache(matcher) {
+  for (const key of getCache.keys()) {
+    if (matcher(key)) getCache.delete(key);
+  }
+}
+
+function invalidateAdminCache() {
+  invalidateCache((k) => k.includes(':/admin/'));
+  try {
+    sessionStorage.removeItem(ADMIN_SUMMARY_STORAGE_KEY);
+    sessionStorage.removeItem(ADMIN_MEMBERS_STORAGE_KEY);
+  } catch { /* ignore */ }
+}
+
+function invalidateLookupsCache() {
+  invalidateCache((k) => k.includes(':/lookups') || k.includes(':/jobs') || k.includes(':/parishes') || k.includes(':/educations') || k.includes(':/dioceses'));
+  try { localStorage.removeItem(LOOKUPS_STORAGE_KEY); } catch { /* ignore */ }
+}
+
+function normalizeLookups(remote) {
+  const jobGroups = Array.isArray(remote?.jobGroups) ? remote.jobGroups : [];
+  const parishes = Array.isArray(remote?.parishes) ? remote.parishes : [];
+  const eduGroups = Array.isArray(remote?.eduGroups) ? remote.eduGroups : [];
+  const dioceses = Array.isArray(remote?.dioceses) ? remote.dioceses : [];
+  return {
+    ...(remote || {}),
+    jobGroups,
+    jobs: jobGroups,
+    jobList: Array.isArray(remote?.jobList) ? remote.jobList : [],
+    parishes,
+    parishList: Array.isArray(remote?.parishList) ? remote.parishList : [],
+    eduGroups,
+    educationList: Array.isArray(remote?.educationList) ? remote.educationList : [],
+    dioceses,
+    dioceseList: Array.isArray(remote?.dioceseList) ? remote.dioceseList : [],
+    settings: remote?.settings || { planFee: 500, planMonths: 6, reminderDays: 30, maxHoldMonths: 6 }
+  };
+}
 
 async function request(method, path, body, { query, form } = {}) {
   const url = new URL(BASE + path, window.location.origin);
@@ -23,18 +147,19 @@ async function request(method, path, body, { query, form } = {}) {
   if (form) payload = form;                                   // multipart – browser sets the boundary
   else if (body !== undefined) { headers['Content-Type'] = 'application/json'; payload = JSON.stringify(body); }
 
+  const maxAttempts = method === 'GET' ? 2 : 1;
   let res;
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
     try {
       res = await fetch(url, { method, headers, body: payload });
-      if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt < 2) {
-        await sleep(300 * (attempt + 1));
+      if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt < maxAttempts - 1) {
+        await sleep(150 * (attempt + 1));
         continue;
       }
       break;
     } catch (e) {
-      if (attempt < 2) {
-        await sleep(300 * (attempt + 1));
+      if (attempt < maxAttempts - 1) {
+        await sleep(150 * (attempt + 1));
         continue;
       }
       throw new ApiError('Cannot reach the server. Please check your internet connection.', 0);
@@ -51,27 +176,44 @@ const post = (p, b) => request('POST', p, b ?? {});
 const patch = (p, b) => request('PATCH', p, b);
 const del = (p) => request('DELETE', p);
 
-/* fields → JSON part "data"; files → photos[] / idProof parts (auto-compressed) */
+function cachedGet(path, query, { ttl = ADMIN_CACHE_TTL, scope = 'auth', force = false } = {}) {
+  const key = buildCacheKey(path, query, scope);
+  const entry = getCache.get(key);
+  if (!force && entry && Date.now() - entry.ts < ttl) {
+    return Promise.resolve(entry.data);
+  }
+  if (!force && inFlightGet.has(key)) {
+    return inFlightGet.get(key);
+  }
+  const p = get(path, query)
+    .then((data) => {
+      getCache.set(key, { data, ts: Date.now() });
+      return data;
+    })
+    .finally(() => {
+      inFlightGet.delete(key);
+    });
+  inFlightGet.set(key, p);
+  return p;
+}
+
+/* fields → JSON part "data"; files → photos[] / idProof parts (auto-compressed in parallel) */
 async function multipart(fields, files = {}) {
   const fd = new FormData();
   fd.append('data', JSON.stringify(fields));
   const rawPhotos = (files.photos || []).filter(Boolean);
-  for (const f of rawPhotos) {
-    const comp = await compressImageFile(f, 800, 0.75);
-    fd.append('photos', comp);
-  }
-  if (files.idProof) {
-    const compId = files.idProof.type?.startsWith('image/')
-      ? await compressImageFile(files.idProof, 1000, 0.75)
-      : files.idProof;
-    fd.append('idProof', compId);
-  }
-  if (files.parishLetter) {
-    const compPl = files.parishLetter.type?.startsWith('image/')
-      ? await compressImageFile(files.parishLetter, 1000, 0.75)
-      : files.parishLetter;
-    fd.append('parishLetter', compPl);
-  }
+  const [compPhotos, compId, compPl] = await Promise.all([
+    Promise.all(rawPhotos.map((f) => compressImageFile(f, 800, 0.75))),
+    files.idProof
+      ? (files.idProof.type?.startsWith('image/') ? compressImageFile(files.idProof, 1000, 0.75) : Promise.resolve(files.idProof))
+      : Promise.resolve(null),
+    files.parishLetter
+      ? (files.parishLetter.type?.startsWith('image/') ? compressImageFile(files.parishLetter, 1000, 0.75) : Promise.resolve(files.parishLetter))
+      : Promise.resolve(null)
+  ]);
+  for (const comp of compPhotos) fd.append('photos', comp);
+  if (compId) fd.append('idProof', compId);
+  if (compPl) fd.append('parishLetter', compPl);
   return fd;
 }
 
@@ -138,6 +280,8 @@ export const httpApi = {
     if (token !== t) {
       profileCache.clear();
       inFlightProfiles.clear();
+      invalidateCache((k) => !k.startsWith('public:'));
+      inFlightGet.clear();
     }
     token = t;
   },
@@ -151,61 +295,80 @@ export const httpApi = {
   resetPasswordWithOtp: (email, otp, newPassword) => post('/auth/forgot-password/reset', { email, otp, newPassword }),
 
   // public & master lookups strictly from MongoDB
-  getLookups: async () => {
-    const remote = await get('/lookups');
-    const jobGroups = Array.isArray(remote?.jobGroups) ? remote.jobGroups : [];
-    const parishes = Array.isArray(remote?.parishes) ? remote.parishes : [];
-    const eduGroups = Array.isArray(remote?.eduGroups) ? remote.eduGroups : [];
-    const dioceses = Array.isArray(remote?.dioceses) ? remote.dioceses : [];
-
-    return {
-      ...(remote || {}),
-      jobGroups,
-      jobs: jobGroups,
-      jobList: Array.isArray(remote?.jobList) ? remote.jobList : [],
-      parishes,
-      parishList: Array.isArray(remote?.parishList) ? remote.parishList : [],
-      eduGroups,
-      educationList: Array.isArray(remote?.educationList) ? remote.educationList : [],
-      dioceses,
-      dioceseList: Array.isArray(remote?.dioceseList) ? remote.dioceseList : [],
-      settings: remote?.settings || { planFee: 500, planMonths: 6, reminderDays: 30, maxHoldMonths: 6 }
-    };
+  peekLookups: () => {
+    const mem = peekCache('/lookups', undefined, 'public');
+    if (mem) return mem;
+    try {
+      const raw = localStorage.getItem(LOOKUPS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed?.data && Date.now() - (parsed.ts || 0) < LOOKUPS_TTL) {
+          getCache.set(buildCacheKey('/lookups', undefined, 'public'), { data: parsed.data, ts: parsed.ts });
+          return parsed.data;
+        }
+      }
+    } catch { /* ignore */ }
+    return undefined;
+  },
+  getLookups: async (force = false) => {
+    const key = buildCacheKey('/lookups', undefined, 'public');
+    if (!force) {
+      const mem = getCache.get(key);
+      if (mem && Date.now() - mem.ts < LOOKUPS_TTL) return mem.data;
+      if (inFlightGet.has(key)) return inFlightGet.get(key);
+    }
+    const p = get('/lookups')
+      .then((remote) => {
+        const normalized = normalizeLookups(remote);
+        const now = Date.now();
+        getCache.set(key, { data: normalized, ts: now });
+        try { localStorage.setItem(LOOKUPS_STORAGE_KEY, JSON.stringify({ data: normalized, ts: now })); } catch { /* ignore */ }
+        return normalized;
+      })
+      .finally(() => {
+        inFlightGet.delete(key);
+      });
+    inFlightGet.set(key, p);
+    return p;
   },
 
   // Real-time MongoDB CRUD for Jobs, Parishes, Educations & Dioceses
   getJobs: () => get('/jobs'),
-  createJob: async (b) => { const r = await post('/jobs', b); window.dispatchEvent(new Event('fa:lookups-changed')); return r; },
-  updateJob: async (id, b) => { const r = await patch(`/jobs/${id}`, b); window.dispatchEvent(new Event('fa:lookups-changed')); return r; },
-  deleteJob: async (id) => { const r = await del(`/jobs/${id}`); window.dispatchEvent(new Event('fa:lookups-changed')); return r; },
+  createJob: async (b) => { const r = await post('/jobs', b); invalidateLookupsCache(); window.dispatchEvent(new Event('fa:lookups-changed')); return r; },
+  updateJob: async (id, b) => { const r = await patch(`/jobs/${id}`, b); invalidateLookupsCache(); window.dispatchEvent(new Event('fa:lookups-changed')); return r; },
+  deleteJob: async (id) => { const r = await del(`/jobs/${id}`); invalidateLookupsCache(); window.dispatchEvent(new Event('fa:lookups-changed')); return r; },
 
   getParishes: () => get('/parishes'),
-  createParish: async (b) => { const r = await post('/parishes', b); window.dispatchEvent(new Event('fa:lookups-changed')); return r; },
-  updateParish: async (id, b) => { const r = await patch(`/parishes/${id}`, b); window.dispatchEvent(new Event('fa:lookups-changed')); return r; },
-  deleteParish: async (id) => { const r = await del(`/parishes/${id}`); window.dispatchEvent(new Event('fa:lookups-changed')); return r; },
+  createParish: async (b) => { const r = await post('/parishes', b); invalidateLookupsCache(); window.dispatchEvent(new Event('fa:lookups-changed')); return r; },
+  updateParish: async (id, b) => { const r = await patch(`/parishes/${id}`, b); invalidateLookupsCache(); window.dispatchEvent(new Event('fa:lookups-changed')); return r; },
+  deleteParish: async (id) => { const r = await del(`/parishes/${id}`); invalidateLookupsCache(); window.dispatchEvent(new Event('fa:lookups-changed')); return r; },
 
   getEducations: () => get('/educations'),
-  createEducation: async (b) => { const r = await post('/educations', b); window.dispatchEvent(new Event('fa:lookups-changed')); return r; },
-  updateEducation: async (id, b) => { const r = await patch(`/educations/${id}`, b); window.dispatchEvent(new Event('fa:lookups-changed')); return r; },
-  deleteEducation: async (id) => { const r = await del(`/educations/${id}`); window.dispatchEvent(new Event('fa:lookups-changed')); return r; },
+  createEducation: async (b) => { const r = await post('/educations', b); invalidateLookupsCache(); window.dispatchEvent(new Event('fa:lookups-changed')); return r; },
+  updateEducation: async (id, b) => { const r = await patch(`/educations/${id}`, b); invalidateLookupsCache(); window.dispatchEvent(new Event('fa:lookups-changed')); return r; },
+  deleteEducation: async (id) => { const r = await del(`/educations/${id}`); invalidateLookupsCache(); window.dispatchEvent(new Event('fa:lookups-changed')); return r; },
 
   getDioceses: () => get('/dioceses'),
-  createDiocese: async (b) => { const r = await post('/dioceses', b); window.dispatchEvent(new Event('fa:lookups-changed')); return r; },
-  updateDiocese: async (id, b) => { const r = await patch(`/dioceses/${id}`, b); window.dispatchEvent(new Event('fa:lookups-changed')); return r; },
-  deleteDiocese: async (id) => { const r = await del(`/dioceses/${id}`); window.dispatchEvent(new Event('fa:lookups-changed')); return r; },
-  getPublicStats: () => get('/stats/public'),
-  getArticles: () => get('/articles'),
-  getArticle: (id) => get(`/articles/${id}`),
-  getStories: () => get('/stories'),
+  createDiocese: async (b) => { const r = await post('/dioceses', b); invalidateLookupsCache(); window.dispatchEvent(new Event('fa:lookups-changed')); return r; },
+  updateDiocese: async (id, b) => { const r = await patch(`/dioceses/${id}`, b); invalidateLookupsCache(); window.dispatchEvent(new Event('fa:lookups-changed')); return r; },
+  deleteDiocese: async (id) => { const r = await del(`/dioceses/${id}`); invalidateLookupsCache(); window.dispatchEvent(new Event('fa:lookups-changed')); return r; },
+  getPublicStats: () => cachedGet('/stats/public', undefined, { ttl: PUBLIC_CACHE_TTL, scope: 'public' }),
+  getArticles: () => cachedGet('/articles', undefined, { ttl: PUBLIC_CACHE_TTL, scope: 'public' }),
+  getArticle: (id) => cachedGet(`/articles/${id}`, undefined, { ttl: PUBLIC_CACHE_TTL, scope: 'public' }),
+  getStories: () => cachedGet('/stories', undefined, { ttl: PUBLIC_CACHE_TTL, scope: 'public' }),
   submitEnquiry: async (b, photoFile) => {
+    let res;
     if (photoFile) {
       const comp = await compressImageFile(photoFile, 1000, 0.78);
       const fd = new FormData();
       Object.entries(b).forEach(([k, v]) => { if (v !== undefined && v !== null) fd.append(k, v); });
       fd.append('photo', comp);
-      return request('POST', '/enquiries', undefined, { form: fd });
+      res = await request('POST', '/enquiries', undefined, { form: fd });
+    } else {
+      res = await post('/enquiries', b);
     }
-    return post('/enquiries', b);
+    invalidateAdminCache();
+    return res;
   },
   uploadPhoto: async (file) => {
     const comp = await compressImageFile(file, 1000, 0.78);
@@ -221,6 +384,7 @@ export const httpApi = {
   },
   register: async (fields, files) => {
     const res = await request('POST', '/members/register', undefined, { form: await multipart(fields, files) });
+    invalidateAdminCache();
     return normalizeRegisteredMemberFiles(res);
   },
 
@@ -308,21 +472,100 @@ export const httpApi = {
   sendMessage: (id, text) => post(`/me/messages/${id}`, { text }),
 
   // admin
-  adminSummary: () => get('/admin/summary'),
-  listMembers: (q) => get('/admin/members', q),
-  getMember: (id) => get(`/admin/members/${id}`),
+  clearAdminCache: () => invalidateAdminCache(),
+  peekAdminSummary: () => {
+    const mem = peekCache('/admin/summary');
+    if (mem !== undefined) return mem;
+    const stored = readAdminSession(ADMIN_SUMMARY_STORAGE_KEY);
+    if (stored) {
+      getCache.set(buildCacheKey('/admin/summary', undefined, 'auth'), { data: stored.data, ts: stored.ts });
+      return stored.data;
+    }
+    return undefined;
+  },
+  adminSummary: async (force = false) => {
+    const data = await cachedGet('/admin/summary', undefined, { force });
+    writeAdminSession(ADMIN_SUMMARY_STORAGE_KEY, data);
+    return data;
+  },
+  peekMembers: (q) => {
+    const mem = peekCache('/admin/members', q);
+    if (mem !== undefined) return mem;
+    if (q && q.sort === 'new' && !q.status && !q.q) {
+      const stored = readAdminSession(ADMIN_MEMBERS_STORAGE_KEY);
+      if (stored) {
+        getCache.set(buildCacheKey('/admin/members', q, 'auth'), { data: stored.data, ts: stored.ts });
+        return stored.data;
+      }
+    }
+    return undefined;
+  },
+  listMembers: async (q, force = false) => {
+    const data = await cachedGet('/admin/members', q, { force });
+    if (q && q.sort === 'new' && !q.status && !q.q) {
+      writeAdminSession(ADMIN_MEMBERS_STORAGE_KEY, data);
+    }
+    return data;
+  },
+  syncMembersCache: (list) => {
+    if (!Array.isArray(list)) return;
+    setCacheEntry('/admin/members', { sort: 'new' }, list);
+    writeAdminSession(ADMIN_MEMBERS_STORAGE_KEY, list);
+  },
+  peekMember: (id) => peekCache(`/admin/members/${id}`),
+  getMember: (id, force = false) => cachedGet(`/admin/members/${id}`, undefined, { force }),
   createMember: async (fields, files) => {
     const res = await request('POST', '/members/register', undefined, { form: await multipart(fields, files) });
+    invalidateAdminCache();
     return normalizeRegisteredMemberFiles(res);
   },
-  updateMember: (id, b) => patch(`/admin/members/${id}`, normalizeMemberMediaPayload(b)),
-  setPayment: (id, paid) => post(`/admin/members/${id}/payment`, { paid }),
-  setIdVerified: (id, verified) => post(`/admin/members/${id}/id-verified`, { verified }),
-  approveMember: (id) => post(`/admin/members/${id}/approve`),
-  rejectMember: (id, remarks) => post(`/admin/members/${id}/reject`, { remarks }),
-  renewMember: (id) => post(`/admin/members/${id}/renew`),
-  markMarried: (id, info) => post(`/admin/members/${id}/married`, info || {}),
-  deleteMember: (id) => del(`/admin/members/${id}`),
+  updateMember: async (id, b) => {
+    const r = await patch(`/admin/members/${id}`, normalizeMemberMediaPayload(b));
+    invalidateAdminCache();
+    if (r?.id) setCacheEntry(`/admin/members/${id}`, undefined, r);
+    return r;
+  },
+  setPayment: async (id, paid) => {
+    const r = await post(`/admin/members/${id}/payment`, { paid });
+    invalidateAdminCache();
+    if (r?.id) setCacheEntry(`/admin/members/${id}`, undefined, r);
+    return r;
+  },
+  setIdVerified: async (id, verified) => {
+    const r = await post(`/admin/members/${id}/id-verified`, { verified });
+    invalidateAdminCache();
+    if (r?.id) setCacheEntry(`/admin/members/${id}`, undefined, r);
+    return r;
+  },
+  approveMember: async (id) => {
+    const r = await post(`/admin/members/${id}/approve`);
+    invalidateAdminCache();
+    if (r?.id) setCacheEntry(`/admin/members/${id}`, undefined, r);
+    return r;
+  },
+  rejectMember: async (id, remarks) => {
+    const r = await post(`/admin/members/${id}/reject`, { remarks });
+    invalidateAdminCache();
+    if (r?.id) setCacheEntry(`/admin/members/${id}`, undefined, r);
+    return r;
+  },
+  renewMember: async (id) => {
+    const r = await post(`/admin/members/${id}/renew`);
+    invalidateAdminCache();
+    if (r?.id) setCacheEntry(`/admin/members/${id}`, undefined, r);
+    return r;
+  },
+  markMarried: async (id, info) => {
+    const r = await post(`/admin/members/${id}/married`, info || {});
+    invalidateAdminCache();
+    if (r?.id) setCacheEntry(`/admin/members/${id}`, undefined, r);
+    return r;
+  },
+  deleteMember: async (id) => {
+    const r = await del(`/admin/members/${id}`);
+    invalidateAdminCache();
+    return r;
+  },
   notifyRenewal: (ids) => post('/admin/notifications/renewal', { ids }),
   replacePhoto: async (id, index, file) => {
     const comp = await compressImageFile(file, 1000, 0.78);
@@ -337,14 +580,22 @@ export const httpApi = {
       const m = await get(`/admin/members/${id}`);
       const photos = Array.isArray(m?.photos) ? m.photos.map((p) => extractImageFileName(p)) : [];
       photos[index] = extractImageFileName(up?.filename || up?.url || '');
-      return patch(`/admin/members/${id}`, { photos: photos.filter(Boolean) });
+      const r = await patch(`/admin/members/${id}`, { photos: photos.filter(Boolean) });
+      invalidateAdminCache();
+      if (r?.id) setCacheEntry(`/admin/members/${id}`, undefined, r);
+      return r;
     }
     if (Array.isArray(uploaded?.photos)) {
       const cleanPhotos = uploaded.photos.map((p) => extractImageFileName(p)).filter(Boolean);
       if (cleanPhotos.some((p, i) => p !== uploaded.photos[i])) {
-        return patch(`/admin/members/${id}`, { photos: cleanPhotos });
+        const r = await patch(`/admin/members/${id}`, { photos: cleanPhotos });
+        invalidateAdminCache();
+        if (r?.id) setCacheEntry(`/admin/members/${id}`, undefined, r);
+        return r;
       }
     }
+    invalidateAdminCache();
+    if (uploaded?.id) setCacheEntry(`/admin/members/${id}`, undefined, uploaded);
     return uploaded;
   },
   replaceDocument: async (id, file, field = 'idProof') => {
@@ -381,7 +632,7 @@ export const httpApi = {
     );
     const m = await get(`/admin/members/${id}`);
     const existing = m?.[field] || {};
-    return patch(`/admin/members/${id}`, {
+    const r = await patch(`/admin/members/${id}`, {
       [field]: {
         ...existing,
         ...(field === 'idProof' ? { type: existing.type || 'Aadhaar / ID' } : {}),
@@ -389,24 +640,81 @@ export const httpApi = {
         url: fileName
       }
     });
+    invalidateAdminCache();
+    if (r?.id) setCacheEntry(`/admin/members/${id}`, undefined, r);
+    return r;
   },
-  listHolds: (status) => get('/admin/holds', { status }),
-  decideHold: (id, b) => post(`/admin/members/${id}/hold/decision`, b),
-  placeHold: (id, b) => post(`/admin/members/${id}/hold`, b),
-  releaseHold: (id) => del(`/admin/members/${id}/hold`),
-  listMarried: () => get('/admin/married'),
-  monthlyReport: (month, year) => get('/admin/reports/monthly', typeof month === 'object' ? month : { month, year }),
-  trend: (months, year) => get('/admin/reports/trend', typeof months === 'object' ? months : { months, year }),
-  listEnquiries: (status) => get('/admin/enquiries', { status }),
-  updateEnquiry: (id, b) => patch(`/admin/enquiries/${id}`, b),
-  listAdminStories: () => get('/admin/stories'),
-  createAdminStory: (b) => post('/admin/stories', b && 'img' in b ? { ...b, img: extractImageFileName(b.img) } : b),
-  updateAdminStory: (id, b) => patch(`/admin/stories/${id}`, b && 'img' in b ? { ...b, img: extractImageFileName(b.img) } : b),
-  deleteAdminStory: (id) => del(`/admin/stories/${id}`),
-  listUserReports: (status) => get('/admin/user-reports', status ? { status } : undefined),
-  updateReportStatus: (id, status) => patch(`/admin/user-reports/${id}`, { status }),
-  deleteReport: (id) => del(`/admin/user-reports/${id}`),
-  listBlocks: () => get('/admin/blocks'),
-  adminUnblock: (id) => del(`/admin/blocks/${id}`),
+  peekHolds: (status) => peekCache('/admin/holds', { status }),
+  listHolds: (status) => cachedGet('/admin/holds', { status }),
+  decideHold: async (id, b) => {
+    const r = await post(`/admin/members/${id}/hold/decision`, b);
+    invalidateAdminCache();
+    if (r?.id) setCacheEntry(`/admin/members/${id}`, undefined, r);
+    return r;
+  },
+  placeHold: async (id, b) => {
+    const r = await post(`/admin/members/${id}/hold`, b);
+    invalidateAdminCache();
+    if (r?.id) setCacheEntry(`/admin/members/${id}`, undefined, r);
+    return r;
+  },
+  releaseHold: async (id) => {
+    const r = await del(`/admin/members/${id}/hold`);
+    invalidateAdminCache();
+    if (r?.id) setCacheEntry(`/admin/members/${id}`, undefined, r);
+    return r;
+  },
+  peekMarried: () => peekCache('/admin/married'),
+  listMarried: () => cachedGet('/admin/married'),
+  peekMonthlyReport: (month, year) => peekCache('/admin/reports/monthly', typeof month === 'object' ? month : { month, year }),
+  monthlyReport: (month, year) => cachedGet('/admin/reports/monthly', typeof month === 'object' ? month : { month, year }),
+  peekTrend: (months, year) => peekCache('/admin/reports/trend', typeof months === 'object' ? months : { months, year }),
+  trend: (months, year) => cachedGet('/admin/reports/trend', typeof months === 'object' ? months : { months, year }),
+  peekEnquiries: (status) => peekCache('/admin/enquiries', { status }),
+  listEnquiries: (status) => cachedGet('/admin/enquiries', { status }),
+  updateEnquiry: async (id, b) => {
+    const r = await patch(`/admin/enquiries/${id}`, b);
+    invalidateAdminCache();
+    return r;
+  },
+  peekAdminStories: () => peekCache('/admin/stories'),
+  listAdminStories: () => cachedGet('/admin/stories'),
+  createAdminStory: async (b) => {
+    const r = await post('/admin/stories', b && 'img' in b ? { ...b, img: extractImageFileName(b.img) } : b);
+    invalidateAdminCache();
+    invalidateCache((k) => k.includes(':/stories'));
+    return r;
+  },
+  updateAdminStory: async (id, b) => {
+    const r = await patch(`/admin/stories/${id}`, b && 'img' in b ? { ...b, img: extractImageFileName(b.img) } : b);
+    invalidateAdminCache();
+    invalidateCache((k) => k.includes(':/stories'));
+    return r;
+  },
+  deleteAdminStory: async (id) => {
+    const r = await del(`/admin/stories/${id}`);
+    invalidateAdminCache();
+    invalidateCache((k) => k.includes(':/stories'));
+    return r;
+  },
+  peekUserReports: (status) => peekCache('/admin/user-reports', status ? { status } : undefined),
+  listUserReports: (status) => cachedGet('/admin/user-reports', status ? { status } : undefined),
+  updateReportStatus: async (id, status) => {
+    const r = await patch(`/admin/user-reports/${id}`, { status });
+    invalidateAdminCache();
+    return r;
+  },
+  deleteReport: async (id) => {
+    const r = await del(`/admin/user-reports/${id}`);
+    invalidateAdminCache();
+    return r;
+  },
+  peekBlocks: () => peekCache('/admin/blocks'),
+  listBlocks: () => cachedGet('/admin/blocks'),
+  adminUnblock: async (id) => {
+    const r = await del(`/admin/blocks/${id}`);
+    invalidateAdminCache();
+    return r;
+  },
   resetDemo: () => Promise.reject(new ApiError('Reset is only available in mock mode.'))
 };

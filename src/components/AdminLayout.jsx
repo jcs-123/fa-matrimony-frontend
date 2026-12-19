@@ -1,7 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { useToast } from '../context/ToastContext';
 import api from '../api';
 
 const TITLES = [
@@ -19,13 +18,76 @@ const TITLES = [
 
 export default function AdminLayout() {
   const { user, logout } = useAuth();
-  const toast = useToast();
   const nav = useNavigate();
   const loc = useLocation();
-  const [sum, setSum] = useState(null);
-  const loadSum = () => api.adminSummary().then(setSum).catch(() => {});
-  useEffect(() => { loadSum(); }, [loc.pathname, loc.search]);
-  useEffect(() => { window.addEventListener('fa:admin-changed', loadSum); return () => window.removeEventListener('fa:admin-changed', loadSum); }, []);
+  const [sum, setSum] = useState(() => api.peekAdminSummary?.() || null);
+  const [members, setMembers] = useState(() => api.peekMembers?.({ sort: 'new' }) || null);
+  const [membersLoading, setMembersLoading] = useState(() => !api.peekMembers?.({ sort: 'new' }));
+  const [membersError, setMembersError] = useState(null);
+  const membersReqId = useRef(0);
+
+  const loadSum = useCallback((force = false) => {
+    return api.adminSummary(force).then(setSum).catch(() => {});
+  }, []);
+
+  const loadMembers = useCallback((force = false) => {
+    const reqId = ++membersReqId.current;
+    setMembersLoading(true);
+    setMembersError(null);
+    return api.listMembers({ sort: 'new' }, force)
+      .then((list) => {
+        if (reqId !== membersReqId.current) return list;
+        const safeList = Array.isArray(list) ? list : [];
+        setMembers(safeList);
+        setMembersLoading(false);
+        return safeList;
+      })
+      .catch((err) => {
+        if (reqId === membersReqId.current) {
+          setMembersError(err);
+          setMembersLoading(false);
+        }
+      });
+  }, []);
+
+  const upsertMember = useCallback((updated) => {
+    if (!updated?.id) return;
+    setMembers((prev) => {
+      if (!Array.isArray(prev)) return prev;
+      const idx = prev.findIndex((x) => x.id === updated.id);
+      const next = idx >= 0
+        ? prev.map((x) => (x.id === updated.id ? { ...x, ...updated } : x))
+        : [updated, ...prev];
+      api.syncMembersCache?.(next);
+      return next;
+    });
+  }, []);
+
+  const removeMember = useCallback((id) => {
+    if (!id) return;
+    setMembers((prev) => {
+      if (!Array.isArray(prev)) return prev;
+      const next = prev.filter((x) => x.id !== id);
+      api.syncMembersCache?.(next);
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    loadSum(false);
+    loadMembers(false);
+  }, [loadSum, loadMembers]);
+
+  useEffect(() => {
+    const onChanged = () => {
+      loadSum(true);
+      if (!api.peekMembers?.({ sort: 'new' })) {
+        loadMembers(false);
+      }
+    };
+    window.addEventListener('fa:admin-changed', onChanged);
+    return () => window.removeEventListener('fa:admin-changed', onChanged);
+  }, [loadSum, loadMembers]);
 
   const items = [
     ['/admin', 'fa-solid fa-gauge-high', 'Dashboard', null, true],
@@ -62,7 +124,18 @@ export default function AdminLayout() {
               <span className="av">FA</span><div>{user?.name}<small>{user?.role} • Family Apostolate</small></div>
             </div>
           </div>
-          <Outlet context={{ summary: sum, reloadSummary: loadSum }} />
+          <Outlet
+            context={{
+              summary: sum,
+              reloadSummary: loadSum,
+              members,
+              membersLoading,
+              membersError,
+              reloadMembers: loadMembers,
+              upsertMember,
+              removeMember
+            }}
+          />
         </main>
       </div>
     </div>
