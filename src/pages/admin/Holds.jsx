@@ -4,7 +4,7 @@ import api from '../../api';
 import { useAsync } from '../../lib/useAsync';
 import { useToast } from '../../context/ToastContext';
 import { adminChanged } from '../../components/AdminLayout';
-import { addMonths, fmt } from '../../lib/utils';
+import { addMonths, fmt, handleMemberPhotoError, resolveMemberPhoto } from '../../lib/utils';
 import { Loading, Pill } from '../../components/ui';
 import { Seg } from './parts';
 
@@ -28,7 +28,7 @@ export default function Holds() {
         const h = m.hold, mo = months[m.id] ?? h.months;
         return (
           <div key={m.id} className="q-card">
-            <img src={m.photos?.[0] || '/img/logo.png'} alt="" />
+            <img src={resolveMemberPhoto(m.photos?.[0])} onError={handleMemberPhotoError(m.photos?.[0])} alt="" />
             <div>
               <h4><Link to={`/admin/verify/${m.id}`}>{m.name}</Link> <Pill status={m.effectiveStatus || m.status || 'on_hold'} /></h4>
               <div className="meta">{m.id} • {m.gender}, {m.age} • {m.diocese} • {m.mobile}</div>

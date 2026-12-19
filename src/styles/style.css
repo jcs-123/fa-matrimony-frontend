@@ -67,7 +67,7 @@ button,input,select,textarea{font:inherit}
 .bell:hover{background:var(--petal)}
 .bell b{position:absolute;top:0;right:0;background:var(--rose);color:#fff;font-size:9px;min-width:16px;height:16px;padding:0 4px;border-radius:50%;display:grid;place-items:center}
 .user-chip{display:flex;align-items:center;gap:10px;border:1px solid var(--line);background:#fff;border-radius:12px;padding:6px 14px 6px 6px;font-weight:600;color:var(--wine-dark);font-size:14px}
-.user-chip img{width:38px;height:38px;border-radius:50%;object-fit:cover}
+.user-chip img{width:38px;height:38px;border-radius:50%;object-fit:cover;object-position:center 15%;flex:none}
 .menu-toggle{display:none;background:none;border:0;font-size:22px;color:var(--wine);cursor:pointer;padding:6px;line-height:1}
 
 /* ---------- Buttons ---------- */
@@ -156,13 +156,13 @@ textarea.input{height:auto;padding:10px 14px}
 .action-list a:hover{background:var(--petal)}
 
 /* ---------- Gallery ---------- */
-.photo-main{position:relative;border-radius:16px;overflow:hidden;aspect-ratio:1.1/1;background:#eee}
-.photo-main img{width:100%;height:100%;object-fit:cover}
+.photo-main{position:relative;border-radius:16px;overflow:hidden;aspect-ratio:1/1.05;background:#f9ecea;border:1px solid var(--line)}
+.photo-main img{width:100%;height:100%;object-fit:contain;object-position:center}
 .photo-main .badge-online{position:absolute;top:12px;right:12px}
 .photo-nav{position:absolute;top:50%;transform:translateY(-50%);width:36px;height:36px;border-radius:50%;background:#fff;border:0;color:var(--wine);box-shadow:0 2px 8px rgba(0,0,0,.15);cursor:pointer}
 .photo-nav.prev{left:10px}.photo-nav.next{right:10px}
 .thumbs{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:12px}
-.thumbs img,.thumbs .more{aspect-ratio:1/0.95;object-fit:cover;border-radius:8px;cursor:pointer;width:100%}
+.thumbs img,.thumbs .more{aspect-ratio:1/0.95;object-fit:contain;object-position:center;border-radius:8px;cursor:pointer;width:100%;background:#f9ecea;border:1px solid var(--line)}
 .thumbs .on{outline:2.5px solid var(--wine);outline-offset:2px}
 .thumbs .more{position:relative;overflow:hidden}
 .thumbs .more img{position:absolute;inset:0;height:100%;filter:brightness(.45)}

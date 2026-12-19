@@ -4,7 +4,7 @@ import api from '../../api';
 import { useAsync } from '../../lib/useAsync';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
-import { firstName } from '../../lib/utils';
+import { firstName, handleMemberPhotoError, resolveMemberPhoto } from '../../lib/utils';
 import PageHero from '../../components/PageHero';
 import { Empty, ErrorBox, Loading } from '../../components/ui';
 
@@ -75,7 +75,7 @@ export default function Search() {
                 const r = m.relation;
                 return (
                   <article key={m.id} className="card r-card">
-                    <div className="img"><img src={m.photos?.[0] || '/img/logo.png'} alt={m.name} /><span className="badge badge-online">{r.mutual ? 'Matched' : r.likesMe ? 'Likes you' : 'Verified'}</span></div>
+                    <div className="img"><img src={resolveMemberPhoto(m.photos?.[0])} onError={handleMemberPhotoError(m.photos?.[0])} alt={m.name} /><span className="badge badge-online">{r.mutual ? 'Matched' : r.likesMe ? 'Likes you' : 'Verified'}</span></div>
                     <div className="body"><h4>{m.name} <i className="fa-solid fa-shield-heart verified-ico" /></h4>
                       <ul><li><i className="fa-solid fa-cake-candles" />{m.age} yrs &nbsp;•&nbsp; {m.height} cm</li><li><i className="fa-solid fa-graduation-cap" />{m.eduGroup} &nbsp;•&nbsp; {m.jobGroup}</li><li><i className="fa-solid fa-church" />{m.diocese}</li><li><i className="fa-solid fa-location-dot" />{m.location}</li></ul>
                       <div className="acts"><Link className="btn btn-outline btn-sm" to={`/profile/${m.id}`}>View Profile</Link>

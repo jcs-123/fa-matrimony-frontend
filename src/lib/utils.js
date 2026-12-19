@@ -31,6 +31,137 @@ export const firstName = (m) => (m?.name || '').split(' ')[0];
 export const uniq = (a) => [...new Set(a)].filter(Boolean).sort();
 export const uniquePhotos = (m) => [...new Set(m?.photos || [])];
 
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '');
+
+/* Extract only the file name from a path/URL (keeps data:/blob: URLs intact for legacy records) */
+export const extractImageFileName = (val) => {
+  if (!val || typeof val !== 'string') return '';
+  const trimmed = val.trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('data:') || trimmed.startsWith('blob:')) return trimmed;
+  const withoutQuery = trimmed.split(/[?#]/)[0];
+  const normalized = withoutQuery.replace(/\\/g, '/').replace(/\/+$/, '');
+  const parts = normalized.split('/').filter(Boolean);
+  return parts.length ? parts[parts.length - 1] : '';
+};
+
+export const isDummyStoryImg = (url) => {
+  if (!url || typeof url !== 'string') return true;
+  const v = url.trim();
+  if (!v) return true;
+  if (
+    v.startsWith('/img/story') ||
+    v.startsWith('/img/hero') ||
+    v.startsWith('/img/mag') ||
+    v.startsWith('/img/banner')
+  ) {
+    return true;
+  }
+  if (!v.includes('/') && !v.startsWith('data:') && !v.startsWith('blob:')) {
+    if (/^(story\d+\.|hero-|mag\d+\.|banner-)/i.test(v)) return true;
+  }
+  return false;
+};
+
+export const storyImageCandidates = (val) => {
+  if (isDummyStoryImg(val)) return [];
+  const trimmed = val.trim();
+  if (trimmed.startsWith('data:') || trimmed.startsWith('blob:')) return [trimmed];
+  if (trimmed.startsWith('/img/')) return [trimmed];
+  const fileName = extractImageFileName(trimmed);
+  const enc = fileName ? encodeURIComponent(fileName) : '';
+  const list = [];
+  if (enc) {
+    list.push(`${API_BASE}/uploads/photos/${enc}`);
+    list.push(`/uploads/photos/${enc}`);
+    list.push(`${API_BASE}/uploads/${enc}`);
+    list.push(`/uploads/${enc}`);
+    list.push(`/img/${enc}`);
+  }
+  if (/^https?:\/\//i.test(trimmed)) list.unshift(trimmed);
+  return [...new Set(list)];
+};
+
+export const resolveStoryImage = (val) => storyImageCandidates(val)[0] || '';
+
+export const handleStoryImageError = (val) => (e) => {
+  const candidates = storyImageCandidates(val);
+  const img = e.currentTarget;
+  const nextIdx = Number(img.dataset.fbIdx || '0') + 1;
+  if (nextIdx < candidates.length) {
+    img.dataset.fbIdx = String(nextIdx);
+    img.src = candidates[nextIdx];
+  } else {
+    img.style.display = 'none';
+  }
+};
+
+export const memberPhotoCandidates = (val) => {
+  if (!val || typeof val !== 'string') return [];
+  const trimmed = val.trim();
+  if (!trimmed) return [];
+  if (trimmed.startsWith('data:') || trimmed.startsWith('blob:')) return [trimmed];
+  if (trimmed.startsWith('/img/')) return [trimmed];
+  const fileName = extractImageFileName(trimmed);
+  const enc = fileName ? encodeURIComponent(fileName) : '';
+  const list = [];
+  if (enc) {
+    list.push(`${API_BASE}/uploads/photos/${enc}`);
+    list.push(`/uploads/photos/${enc}`);
+    list.push(`${API_BASE}/uploads/${enc}`);
+    list.push(`/uploads/${enc}`);
+    list.push(`/img/${enc}`);
+  }
+  if (/^https?:\/\//i.test(trimmed)) list.unshift(trimmed);
+  return [...new Set(list)];
+};
+
+export const resolveMemberPhoto = (val, fallback = '/img/logo.png') =>
+  memberPhotoCandidates(val)[0] || fallback;
+
+export const handleMemberPhotoError = (val, fallback = '/img/logo.png') => (e) => {
+  const candidates = memberPhotoCandidates(val);
+  const img = e.currentTarget;
+  const nextIdx = Number(img.dataset.fbIdx || '0') + 1;
+  if (nextIdx < candidates.length) {
+    img.dataset.fbIdx = String(nextIdx);
+    img.src = candidates[nextIdx];
+  } else if (!img.dataset.fbDone) {
+    img.dataset.fbDone = '1';
+    img.src = fallback;
+  }
+};
+
+export const memberDocumentCandidates = (docObj) => {
+  const raw = typeof docObj === 'string' ? docObj : (docObj?.url || docObj?.file || '');
+  if (!raw || typeof raw !== 'string') return [];
+  const trimmed = raw.trim();
+  if (!trimmed) return [];
+  if (trimmed.startsWith('data:') || trimmed.startsWith('blob:')) return [trimmed];
+  const names = [
+    extractImageFileName(trimmed),
+    typeof docObj === 'object' && docObj?.file ? extractImageFileName(docObj.file) : ''
+  ].filter(Boolean);
+  const list = [];
+  for (const name of [...new Set(names)]) {
+    const enc = encodeURIComponent(name);
+    list.push(`${API_BASE}/uploads/documents/${enc}`);
+    list.push(`/uploads/documents/${enc}`);
+    list.push(`${API_BASE}/uploads/photos/${enc}`);
+    list.push(`/uploads/photos/${enc}`);
+    list.push(`${API_BASE}/uploads/${enc}`);
+    list.push(`/uploads/${enc}`);
+  }
+  const cleanPath = trimmed.replace(/^https?:\/\/[^/]+/i, '');
+  if (cleanPath.startsWith('/uploads/')) {
+    list.unshift(`${API_BASE}${cleanPath}`);
+    list.push(cleanPath);
+  } else if (/^https?:\/\//i.test(trimmed)) {
+    list.push(trimmed);
+  }
+  return [...new Set(list)];
+};
+
 /* Effective member status – the backend returns this as `status` (see API.md). */
 export const STATUS_LABEL = {
   pending: 'Pending', active: 'Active', expiring: 'Expiring', expired: 'Expired',

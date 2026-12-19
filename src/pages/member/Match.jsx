@@ -4,7 +4,7 @@ import api from '../../api';
 import { useAsync } from '../../lib/useAsync';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
-import { firstName, ft, uniquePhotos } from '../../lib/utils';
+import { firstName, ft, handleMemberPhotoError, resolveMemberPhoto, uniquePhotos } from '../../lib/utils';
 import PageHero from '../../components/PageHero';
 import { Empty, ErrorBox, Kv, Loading, Modal } from '../../components/ui';
 
@@ -91,7 +91,7 @@ export default function Match() {
             <Empty icon="fa-regular fa-heart" title="You're all caught up">No more profiles match these preferences right now.<br />Try “Any” in the filters, or visit your <Link className="wine" to="/chat">matches</Link>.</Empty>
           ) : (<>
             <div className="card swipe-card" style={{ transform, opacity: anim ? 0 : 1, transition: drag && !anim ? 'none' : undefined }} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={onUp}>
-              <div className="photo-main"><img src={photos[ph] || '/img/logo.png'} alt="" draggable="false" />
+              <div className="photo-main"><img key={photos[ph] || 'empty'} src={resolveMemberPhoto(photos[ph])} onError={handleMemberPhotoError(photos[ph])} alt="" draggable="false" />
                 <span className="counter">{idx + 1} / {deck?.length || 1}</span>
                 <div className="dots">{photos.map((_, k) => <b key={k} className={k === ph ? 'on' : ''} />)}</div>
                 {photos.length > 1 && <>
@@ -125,7 +125,7 @@ export default function Match() {
           <p className="sub">{rest.length} profile{rest.length === 1 ? '' : 's'} in queue</p>
           {rest.slice(0, 5).map((p, k) => (
             <div key={p.id} className={'q-item' + (k ? '' : ' on')} onClick={() => { const d = [...deck]; const [x] = d.splice(idx + k, 1); d.splice(idx, 0, x); setDeck(d); }}>
-              <img src={p.photos?.[0] || '/img/logo.png'} alt="" /><div><b>{p.name}</b><small>{p.age} years<br />{p.diocese}</small></div><i className="fa-solid fa-chevron-right" /></div>
+              <img src={resolveMemberPhoto(p.photos?.[0])} onError={handleMemberPhotoError(p.photos?.[0])} alt="" /><div><b>{p.name}</b><small>{p.age} years<br />{p.diocese}</small></div><i className="fa-solid fa-chevron-right" /></div>
           ))}
           {rest.length > 5 && <Link className="q-more" to="/search"><span>+{rest.length - 5}</span>And {rest.length - 5} more profiles in your queue...<i className="fa-solid fa-chevron-right wine" /></Link>}
           <Link className="q-more" to="/chat" style={{ background: '#fff', border: '1px solid var(--line)' }}><span><i className="fa-regular fa-comments" /></span>Your matches: {summary?.matches ?? 0} • Liked you: {summary?.likedMe ?? 0}<i className="fa-solid fa-chevron-right wine" /></Link>
@@ -136,7 +136,7 @@ export default function Match() {
         {matched && <div style={{ textAlign: 'center' }}>
           <i className="fa-solid fa-heart" style={{ color: 'var(--rose)', fontSize: 26 }} />
           <h3 style={{ fontFamily: 'var(--script)', fontStyle: 'italic', fontSize: 42 }}>It's a Match!</h3>
-          <div className="pair"><img src={matched.photos[0]} alt="" /><img src={user.photos[0]} alt="" /></div>
+          <div className="pair"><img src={resolveMemberPhoto(matched.photos?.[0])} onError={handleMemberPhotoError(matched.photos?.[0])} alt="" /><img src={resolveMemberPhoto(user.photos?.[0])} onError={handleMemberPhotoError(user.photos?.[0])} alt="" /></div>
           <p>You and <b>{firstName(matched)}</b> both liked each other.<br />May God guide this conversation to something beautiful.</p>
           <div style={{ display: 'flex', gap: 12, justifyContent: 'center', marginTop: 18 }}>
             <button className="btn btn-outline" onClick={() => setMatched(null)}>Keep Browsing</button>

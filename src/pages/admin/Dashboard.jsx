@@ -2,7 +2,7 @@ import { Link, useOutletContext } from 'react-router-dom';
 import api from '../../api';
 import { useAsync } from '../../lib/useAsync';
 import { useToast } from '../../context/ToastContext';
-import { fmt } from '../../lib/utils';
+import { fmt, handleMemberPhotoError, resolveMemberPhoto } from '../../lib/utils';
 import { Loading, Pill } from '../../components/ui';
 import { Legend, TrendBars } from './parts';
 
@@ -69,7 +69,7 @@ export default function Dashboard() {
         <section className="panel">
           <div className="panel-h"><h2><i className="fa-regular fa-bell" />Renewals Due</h2><div className="tools"><button className="btn btn-primary btn-sm" disabled={!expiring?.length} onClick={() => notify((expiring || []).map((m) => m.id))}><i className="fa-regular fa-paper-plane" /> Notify All {expiring?.length ? `(${expiring.length})` : ''}</button></div></div>
           {!expiring ? <Loading /> : expiring.length === 0 ? <p className="muted" style={{ padding: '20px 0' }}>No subscriptions expiring in the next 15 days.</p> : expiring.slice(0, 7).map((m) => (
-            <div key={m.id} className="exp-item"><img src={m.photos?.[0] || '/img/logo.png'} alt="" /><div><b>{m.name}</b><small>{m.daysLeft < 0 ? 'Expired' : 'Expires'} {fmt(m.expiryDate)}</small></div>
+            <div key={m.id} className="exp-item"><img src={resolveMemberPhoto(m.photos?.[0])} onError={handleMemberPhotoError(m.photos?.[0])} alt="" /><div><b>{m.name}</b><small>{m.daysLeft < 0 ? 'Expired' : 'Expires'} {fmt(m.expiryDate)}</small></div>
               <div className="days" style={m.daysLeft < 0 ? { color: '#6b5e61' } : {}}>{m.daysLeft < 0 ? 'Expired' : m.daysLeft + ' days'}<br /><button className="btn btn-outline btn-sm" style={{ marginTop: 4, padding: '4px 10px' }} onClick={() => notify([m.id])}><i className="fa-regular fa-bell" /> Notify</button></div></div>
           ))}
         </section>
@@ -79,7 +79,7 @@ export default function Dashboard() {
         <div className="panel-h"><h2><i className="fa-solid fa-clock-rotate-left" />Latest Registrations</h2><div className="tools"><Link className="btn btn-outline btn-sm" to="/admin/members">All Registrations <i className="fa-solid fa-arrow-right" /></Link></div></div>
         <div className="tbl-wrap"><table className="tbl"><thead><tr><th>Member</th><th>Registered</th><th>Diocese</th><th>Payment</th><th>Status</th><th /></tr></thead>
           <tbody>{(recent || []).slice(0, 6).map((m) => (
-            <tr key={m.id}><td><div className="who"><img src={m.photos?.[0] || '/img/logo.png'} alt="" /><div><b>{m.name}</b><small>{m.id} • {m.gender}, {m.age}</small></div></div></td><td>{fmt(m.regDate)}</td><td>{m.diocese}</td>
+            <tr key={m.id}><td><div className="who"><img src={resolveMemberPhoto(m.photos?.[0])} onError={handleMemberPhotoError(m.photos?.[0])} alt="" /><div><b>{m.name}</b><small>{m.id} • {m.gender}, {m.age}</small></div></div></td><td>{fmt(m.regDate)}</td><td>{m.diocese}</td>
               <td>{m.payment?.paid ? <span className="p-paid"><i className="fa-solid fa-circle-check" /> ₹{m.payment.amount}</span> : <span className="p-unpaid"><i className="fa-solid fa-circle-xmark" /> Unpaid</span>}</td>
               <td><Pill status={m.status} /></td><td><Link className="ibtn" to={`/admin/verify/${m.id}`} title="Open"><i className="fa-regular fa-eye" /></Link></td></tr>))}</tbody></table></div>
       </section>

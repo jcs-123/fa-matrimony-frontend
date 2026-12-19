@@ -4,7 +4,7 @@ import api from '../../api';
 import { useAsync } from '../../lib/useAsync';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
-import { firstName, fmt, fmtShort, fmtTime } from '../../lib/utils';
+import { firstName, fmt, fmtShort, fmtTime, handleMemberPhotoError, resolveMemberPhoto } from '../../lib/utils';
 import PageHero from '../../components/PageHero';
 import { Empty, Loading } from '../../components/ui';
 
@@ -96,7 +96,7 @@ export default function Chat() {
           <div className="head"><h3 className="card-title"><i className="fa-regular fa-comments" />Conversations</h3><span className="muted" style={{ fontSize: 12.5 }}>{matches.length} match{matches.length > 1 ? 'es' : ''}</span></div>
           {matches.map(({ member: p, lastMessage: lm, unread }) => (
             <div key={p.id} className={'convo' + (p.id === cur ? ' active' : '')} onClick={() => nav(`/chat/${p.id}`)}>
-              <img src={p.photos?.[0] || '/img/logo.png'} alt="" />
+              <img src={resolveMemberPhoto(p.photos?.[0])} onError={handleMemberPhotoError(p.photos?.[0])} alt="" />
               <div><b>{p.name}{p.id === cur && <> <i className="fa-solid fa-heart" style={{ color: 'var(--rose)', fontSize: 13 }} /></>}</b><p>{lm ? (lm.from === user.id ? 'You: ' : '') + lm.text : 'Say hello 👋'}</p></div>
               <time>{lm ? fmtShort(lm.at) : ''}</time>{unread > 0 && p.id !== cur && <span className="unread">{unread}</span>}<i className="fa-solid fa-chevron-right" />
             </div>
@@ -104,10 +104,10 @@ export default function Chat() {
         </aside>
         <section className="card thread">
           <div className="match-head">
-            <img src={o.photos?.[0] || '/img/logo.png'} alt="" /><div><h4>{o.name}</h4><small>{o.age} Years &nbsp;|&nbsp; {o.location?.split(',')[0]}</small><small>Roman Catholic</small></div>
+            <img src={resolveMemberPhoto(o.photos?.[0])} onError={handleMemberPhotoError(o.photos?.[0])} alt="" /><div><h4>{o.name}</h4><small>{o.age} Years &nbsp;|&nbsp; {o.location?.split(',')[0]}</small><small>Roman Catholic</small></div>
             <div className="mid"><i className="fa-solid fa-heart" style={{ color: 'var(--rose)', fontSize: 20 }} /><b>It's a Match!</b>You both liked each other.<br />May God guide this conversation<br />to something beautiful.</div>
             <div style={{ textAlign: 'right' }}><h4>{user.name}</h4><small>{user.age} Years &nbsp;|&nbsp; {user.location?.split(',')[0]}</small><small>Roman Catholic</small></div>
-            <img src={user.photos?.[0] || '/img/logo.png'} alt="" />
+            <img src={resolveMemberPhoto(user.photos?.[0])} onError={handleMemberPhotoError(user.photos?.[0])} alt="" />
           </div>
           <div className="msgs" ref={box}>
             {!msgs ? <Loading /> : !msgs.length ? <span className="day">Say hello and introduce yourself 🙏</span> : msgs.map((x) => {
@@ -116,7 +116,7 @@ export default function Chat() {
                 <div key={x.id} style={{ display: 'contents' }}>
                   {sep && <span className="day">{d === fmt(new Date()) ? 'Today' : d}</span>}
                   <div className={'msg' + (mine ? ' me' : '')}>
-                    <img src={(mine ? user : o).photos?.[0] || '/img/logo.png'} alt="" />
+                    <img src={resolveMemberPhoto((mine ? user : o).photos?.[0])} onError={handleMemberPhotoError((mine ? user : o).photos?.[0])} alt="" />
                     <div style={{ display: 'flex', flexDirection: 'column' }}>
                       <div className="bubble">{x.text}</div>
                       {x.flagged && <span className="flagged-badge"><i className="fa-solid fa-flag" /> Flagged</span>}

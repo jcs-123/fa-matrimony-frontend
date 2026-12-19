@@ -4,7 +4,7 @@ import api from '../../api';
 import { useAsync } from '../../lib/useAsync';
 import { useToast } from '../../context/ToastContext';
 import { adminChanged } from '../../components/AdminLayout';
-import { fmt } from '../../lib/utils';
+import { fmt, handleMemberPhotoError, resolveMemberPhoto } from '../../lib/utils';
 import { ErrorBox, Loading, Modal, Pill } from '../../components/ui';
 import { Seg } from './parts';
 
@@ -59,7 +59,7 @@ export default function Members() {
                     const s = m.effectiveStatus || m.status;
                     return (
                       <tr key={m.id}>
-                        <td><div className="who"><img src={m.photos?.[0] || '/img/logo.png'} alt="" /><div><b>{m.name}</b><small>{m.id} • {m.gender}, {m.age}</small></div></div></td>
+                        <td><div className="who"><img src={resolveMemberPhoto(m.photos?.[0])} onError={handleMemberPhotoError(m.photos?.[0])} alt="" /><div><b>{m.name}</b><small>{m.id} • {m.gender}, {m.age}</small></div></div></td>
                         <td>{fmt(m.regDate)}</td><td>{m.diocese}</td>
                         <td>{m.payment?.paid ? <span className="p-paid"><i className="fa-solid fa-circle-check" /> ₹{m.payment.amount} · {m.payment.mode}</span> : <span className="p-unpaid"><i className="fa-solid fa-circle-xmark" /> Unpaid</span>}</td>
                         <td>{fmt(m.expiryDate)}{m.daysLeft !== null && m.daysLeft !== undefined && !['married', 'rejected'].includes(s) && <><br /><small className="muted">{s === 'on_hold' ? `on hold till ${fmt(m.hold?.until)}` : m.daysLeft < 0 ? `${-m.daysLeft} days ago` : `${m.daysLeft} days left`}</small></>}</td>

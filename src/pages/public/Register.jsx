@@ -274,7 +274,7 @@ export default function Register() {
                 {step === 6 && <>
                   <div className="section-band">Profile Review</div>
                   <div style={{ padding: '0 6px 10px', display: 'grid', gridTemplateColumns: '150px 1fr', gap: 20, alignItems: 'center' }}>
-                    <img src={previews.photo1 || '/img/logo.png'} alt="" style={{ borderRadius: 14, height: 170, width: 150, objectFit: 'cover', background: '#fbe3e1' }} />
+                    <img src={previews.photo1 || '/img/logo.png'} alt="" style={{ borderRadius: 14, height: 170, width: 150, objectFit: previews.photo1 ? 'cover' : 'contain', objectPosition: 'center 15%', padding: previews.photo1 ? 0 : 12, background: '#fbe3e1' }} />
                     <div>
                       <h3 className="p-name" style={{ fontSize: 28 }}>{f.name || 'Your Profile'}</h3>
                       <p className="muted" style={{ fontSize: 14, margin: '6px 0 12px' }}>Please check every detail. After submission, the office will verify your documents and payment. You will receive an email &amp; SMS once your profile is approved.</p>

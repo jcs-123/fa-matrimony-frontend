@@ -4,16 +4,9 @@ import api from '../../api';
 import { useAsync } from '../../lib/useAsync';
 import { useToast } from '../../context/ToastContext';
 import { adminChanged } from '../../components/AdminLayout';
-import { fmt } from '../../lib/utils';
+import { fmt, extractImageFileName, isDummyStoryImg, resolveStoryImage, handleStoryImageError } from '../../lib/utils';
 import { Loading, Modal } from '../../components/ui';
 import { Seg } from './parts';
-
-const isDummyStoryImg = (url) =>
-  !url ||
-  url.startsWith('/img/story') ||
-  url.startsWith('/img/hero') ||
-  url.startsWith('/img/mag') ||
-  url.startsWith('/img/banner');
 
 const blankStory = () => ({
   couple: '',
@@ -55,7 +48,8 @@ export default function Stories() {
     setUploadingPhoto(true);
     try {
       const res = await api.uploadPhoto(file);
-      setForm((prev) => ({ ...prev, img: res.url }));
+      const fileName = extractImageFileName(res?.filename || res?.url || '');
+      setForm((prev) => ({ ...prev, img: fileName }));
       toast('Photo uploaded successfully! 📸');
     } catch (err) {
       toast(err.message || 'Photo upload failed');
@@ -89,7 +83,7 @@ export default function Stories() {
       couple: item.couple || '',
       married: item.married || '',
       parish: item.parish || '',
-      img: isDummyStoryImg(item.img) ? '' : item.img,
+      img: isDummyStoryImg(item.img) ? '' : extractImageFileName(item.img),
       text: item.text || '',
       story: item.story || '',
       published: item.published !== false
@@ -105,11 +99,15 @@ export default function Stories() {
     }
     setSaving(true);
     try {
+      const payload = {
+        ...form,
+        img: extractImageFileName(form.img)
+      };
       if (editingId) {
-        await api.updateAdminStory(editingId, form);
+        await api.updateAdminStory(editingId, payload);
         toast('Story updated successfully! ✨');
       } else {
-        await api.createAdminStory(form);
+        await api.createAdminStory(payload);
         if (activeSubmissionId) {
           await api.updateEnquiry(activeSubmissionId, { status: 'closed' }).catch(() => {});
           setActiveSubmissionId(null);
@@ -157,7 +155,7 @@ export default function Stories() {
     openNewModal({
       couple: sub.name,
       married: mDate,
-      img: isDummyStoryImg(sub.photo) ? '' : sub.photo,
+      img: isDummyStoryImg(sub.photo) ? '' : extractImageFileName(sub.photo),
       email: sub.email,
       phone: sub.phone,
       text: sub.message.length > 150 ? sub.message.slice(0, 147) + '...' : sub.message,
@@ -220,10 +218,10 @@ export default function Stories() {
                 >
                   {sub.photo && !isDummyStoryImg(sub.photo) && (
                     <img
-                      src={sub.photo}
+                      src={resolveStoryImage(sub.photo)}
                       alt=""
                       style={{ width: 34, height: 34, borderRadius: 6, objectFit: 'cover', border: '1px solid #d4b5bc' }}
-                      onError={(e) => { e.currentTarget.style.display = 'none'; }}
+                      onError={handleStoryImageError(sub.photo)}
                     />
                   )}
                   <div>
@@ -283,7 +281,7 @@ export default function Stories() {
               <div style={{ position: 'relative' }}>
                 {!isDummyStoryImg(s.img) ? (
                   <img
-                    src={s.img}
+                    src={resolveStoryImage(s.img)}
                     alt={s.couple}
                     style={{
                       width: '100%',
@@ -292,7 +290,7 @@ export default function Stories() {
                       borderRadius: 8,
                       border: '1px solid #e2dcd7'
                     }}
-                    onError={(e) => { e.currentTarget.style.display = 'none'; }}
+                    onError={handleStoryImageError(s.img)}
                   />
                 ) : (
                   <div
@@ -442,17 +440,19 @@ export default function Stories() {
                 <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
                   {form.img && !isDummyStoryImg(form.img) && (
                     <img
-                      src={form.img}
+                      key={form.img}
+                      src={resolveStoryImage(form.img)}
                       alt="Preview"
                       style={{ width: 40, height: 40, objectFit: 'cover', borderRadius: 8, border: '1px solid #d4b5bc', flexShrink: 0 }}
-                      onError={(e) => { e.currentTarget.style.display = 'none'; }}
+                      onError={handleStoryImageError(form.img)}
                     />
                   )}
                   <input
                     className="input"
-                    placeholder="Upload photo or paste image URL"
+                    placeholder="Upload photo or enter file name (e.g. photo.jpg)"
                     value={form.img}
                     onChange={(e) => setForm({ ...form, img: e.target.value })}
+                    onBlur={(e) => setForm((prev) => ({ ...prev, img: extractImageFileName(e.target.value) }))}
                     style={{ flex: 1 }}
                   />
                   <label

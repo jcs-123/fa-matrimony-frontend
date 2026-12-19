@@ -4,7 +4,15 @@ import api from '../../api';
 import { useAsync } from '../../lib/useAsync';
 import { useToast } from '../../context/ToastContext';
 import { adminChanged } from '../../components/AdminLayout';
-import { addMonths, fmt, STATUS_LABEL } from '../../lib/utils';
+import {
+  addMonths,
+  extractImageFileName,
+  fmt,
+  handleMemberPhotoError,
+  memberDocumentCandidates,
+  resolveMemberPhoto,
+  STATUS_LABEL
+} from '../../lib/utils';
 import { Empty, Loading, Notice, Pill } from '../../components/ui';
 
 const LABELS = ['Passport photo', 'Full length', 'Other angle'];
@@ -170,28 +178,20 @@ async function openMemberDocument(m, docObj, toast) {
       return;
     }
 
-    if (docUrl) {
-      // Rewrite /uploads/... to /api/uploads/... so Nginx reverse proxy forwards to Express
-      const cleanPath = docUrl.replace(/^https?:\/\/[^/]+/i, '');
-      const apiUploadsUrl = cleanPath.startsWith('/uploads/')
-        ? `/api${cleanPath}`
-        : cleanPath;
-      const candidates = [...new Set([apiUploadsUrl, cleanPath, docUrl])];
-
-      for (const candidateUrl of candidates) {
-        try {
-          const res = await fetch(candidateUrl);
-          const ct = (res.headers.get('content-type') || '').toLowerCase();
-          if (res.ok && (ct.includes('pdf') || ct.includes('image/'))) {
-            const blob = await res.blob();
-            const blobUrl = URL.createObjectURL(blob);
-            if (win) win.location.href = blobUrl;
-            else window.open(blobUrl, '_blank');
-            return;
-          }
-        } catch {
-          // try next candidate
+    const candidates = memberDocumentCandidates(docObj);
+    for (const candidateUrl of candidates) {
+      try {
+        const res = await fetch(candidateUrl);
+        const ct = (res.headers.get('content-type') || '').toLowerCase();
+        if (res.ok && (ct.includes('pdf') || ct.includes('image/'))) {
+          const blob = await res.blob();
+          const blobUrl = URL.createObjectURL(blob);
+          if (win) win.location.href = blobUrl;
+          else window.open(blobUrl, '_blank');
+          return;
         }
+      } catch {
+        // try next candidate
       }
     }
 
@@ -452,7 +452,7 @@ export default function Verify() {
       <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
         <section className="panel">
           <div className="panel-h">
-            <div className="who"><img src={m.photos?.[0] || '/img/logo.png'} alt="" style={{ width: 64, height: 64 }} /><div><b style={{ fontFamily: 'var(--serif)', fontSize: 24, color: 'var(--wine)' }}>{m.name}</b><small>{m.id} • {m.gender}, {m.age} yrs • Registered {fmt(m.regDate)}</small></div></div>
+            <div className="who"><img src={resolveMemberPhoto(m.photos?.[0])} onError={handleMemberPhotoError(m.photos?.[0])} alt="" style={{ width: 64, height: 64 }} /><div><b style={{ fontFamily: 'var(--serif)', fontSize: 24, color: 'var(--wine)' }}>{m.name}</b><small>{m.id} • {m.gender}, {m.age} yrs • Registered {fmt(m.regDate)}</small></div></div>
             <div className="tools"><Pill status={s} />
               <select className="select" value={m.id} onChange={(e) => nav(`/admin/verify/${e.target.value}`)} style={{ minWidth: 230 }}>
                 <optgroup label={`Pending (${pending.length})`}>{pending.map((x) => <option key={x.id} value={x.id}>{x.name} – {x.id}</option>)}</optgroup>
@@ -466,7 +466,13 @@ export default function Verify() {
               const ph = m.photos?.[i];
               return (
                 <div key={i} className="v-photo">
-                  <img src={ph || '/img/logo.png'} alt={lbl} style={!ph ? { objectFit: 'contain', padding: 24, opacity: 0.45 } : undefined} />
+                  <img
+                    key={ph || `empty-${i}`}
+                    src={resolveMemberPhoto(ph)}
+                    onError={handleMemberPhotoError(ph)}
+                    alt={lbl}
+                    style={!ph ? { objectFit: 'contain', padding: 24, opacity: 0.45 } : undefined}
+                  />
                   <span>{lbl}</span>
                   {chk('p' + i, true)}
                   <label className="v-photo-replace" title={`Replace ${lbl}`}>
@@ -603,7 +609,7 @@ export default function Verify() {
 
           <div className="section-band" style={{ marginTop: 20 }}>Identity Proof &amp; Documents</div>
           <div className="idcard"><div className="doc"><i className="fa-regular fa-id-card" /></div>
-            <div><b>{m.idProof?.type || 'ID proof'}</b> <span className="muted">• {m.idProof?.file || '—'}</span><p className="muted" style={{ fontSize: 13, margin: '4px 0 8px' }}>Check that the name and date of birth match the form.</p>
+            <div><b>{m.idProof?.type || 'ID proof'}</b> <span className="muted">• {extractImageFileName(m.idProof?.file || m.idProof?.url) || '—'}</span><p className="muted" style={{ fontSize: 13, margin: '4px 0 8px' }}>Check that the name and date of birth match the form.</p>
               <button
                 type="button"
                 className="btn btn-outline btn-sm"
@@ -627,8 +633,8 @@ export default function Verify() {
               <label className="check" style={{ display: 'inline-flex', marginLeft: 14, fontSize: 13 }}><input type="checkbox" checked={!!checks.id} onChange={(e) => { setChecks({ ...checks, id: e.target.checked }); api.setIdVerified(m.id, e.target.checked); }} /> ID verified</label></div></div>
 
           <div className="idcard" style={{ marginTop: 12 }}><div className="doc"><i className="fa-solid fa-church" /></div>
-            <div><b>Parish Letter / Baptism Cert.</b> <span className="muted">• {m.parishLetter?.file || 'Not uploaded'}</span><p className="muted" style={{ fontSize: 13, margin: '4px 0 8px' }}>Optional letter from parish vicar.</p>
-              {m.parishLetter?.file && (
+            <div><b>Parish Letter / Baptism Cert.</b> <span className="muted">• {extractImageFileName(m.parishLetter?.file || m.parishLetter?.url) || 'Not uploaded'}</span><p className="muted" style={{ fontSize: 13, margin: '4px 0 8px' }}>Optional letter from parish vicar.</p>
+              {(m.parishLetter?.file || m.parishLetter?.url) && (
                 <button
                   type="button"
                   className="btn btn-outline btn-sm"
@@ -639,7 +645,7 @@ export default function Verify() {
                 </button>
               )}
               <label className="btn btn-outline btn-sm" style={{ cursor: 'pointer' }}>
-                <i className="fa-solid fa-upload" /> {m.parishLetter?.file ? 'Replace Letter' : 'Upload Letter'}
+                <i className="fa-solid fa-upload" /> {(m.parishLetter?.file || m.parishLetter?.url) ? 'Replace Letter' : 'Upload Letter'}
                 <input
                   type="file"
                   accept="image/*,.pdf"

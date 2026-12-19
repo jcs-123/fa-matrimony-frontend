@@ -4,7 +4,7 @@ import api from '../../api';
 import { useAsync } from '../../lib/useAsync';
 import { useToast } from '../../context/ToastContext';
 import { adminChanged } from '../../components/AdminLayout';
-import { fmt, fmtTime } from '../../lib/utils';
+import { fmt, fmtTime, handleMemberPhotoError, resolveMemberPhoto } from '../../lib/utils';
 import { Empty, Loading, Pill } from '../../components/ui';
 import { Seg } from './parts';
 
@@ -164,7 +164,8 @@ export default function Moderation() {
                   }}
                 >
                   <img
-                    src={reported?.photo || '/img/logo.png'}
+                    src={resolveMemberPhoto(reported?.photo)}
+                    onError={handleMemberPhotoError(reported?.photo)}
                     alt=""
                     style={{ border: isFlagged ? '2px solid #e03131' : '1px solid #ddd' }}
                   />
@@ -292,7 +293,7 @@ export default function Moderation() {
               return (
                 <div key={b.id || b._id} className="q-card" style={{ paddingLeft: 10, marginBottom: 10 }}>
                   <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-                    <img src={blocker?.photo || '/img/logo.png'} alt="" style={{ border: '2px solid var(--wine)' }} />
+                    <img src={resolveMemberPhoto(blocker?.photo)} onError={handleMemberPhotoError(blocker?.photo)} alt="" style={{ border: '2px solid var(--wine)' }} />
                     <span style={{ fontSize: 10, fontWeight: 700, color: 'var(--wine)', marginTop: 4 }}>BLOCKER</span>
                   </div>
 

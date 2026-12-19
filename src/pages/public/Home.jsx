@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import api from '../../api';
 import { useAsync } from '../../lib/useAsync';
 import { useAuth } from '../../context/AuthContext';
-import { fmt } from '../../lib/utils';
+import { fmt, isDummyStoryImg, resolveStoryImage, handleStoryImageError } from '../../lib/utils';
 
 export default function Home() {
   const nav = useNavigate();
@@ -80,8 +80,8 @@ export default function Home() {
             {shown.length > 0 ? (
               shown.map((s) => (
                 <Link key={s.id} className="story" to={`/stories#${s.id}`}>
-                  {s.img && !s.img.startsWith('/img/story') && !s.img.startsWith('/img/hero') && !s.img.startsWith('/img/mag') && !s.img.startsWith('/img/banner') ? (
-                    <img src={s.img} alt="" onError={(e) => { e.currentTarget.style.display = 'none'; }} />
+                  {!isDummyStoryImg(s.img) ? (
+                    <img src={resolveStoryImage(s.img)} alt="" onError={handleStoryImageError(s.img)} />
                   ) : null}
                   <blockquote>{s.text}<cite>– {s.couple}</cite></blockquote>
                 </Link>

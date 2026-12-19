@@ -3,7 +3,7 @@ import { useLocation } from 'react-router-dom';
 import api from '../../api';
 import { useAsync } from '../../lib/useAsync';
 import { useToast } from '../../context/ToastContext';
-import { fmt, compressImageFile } from '../../lib/utils';
+import { fmt, compressImageFile, isDummyStoryImg, resolveStoryImage, handleStoryImageError } from '../../lib/utils';
 import PageHero from '../../components/PageHero';
 import { Loading } from '../../components/ui';
 
@@ -84,8 +84,8 @@ export default function Stories() {
           <div className="story-grid">
             {stories.map((s) => (
               <article key={s.id} id={s.id} className={'card s-card' + (open[s.id] ? ' open' : '') + (hash === '#' + s.id ? ' flash' : '')}>
-                {s.img && !s.img.startsWith('/img/story') && !s.img.startsWith('/img/hero') && !s.img.startsWith('/img/mag') && !s.img.startsWith('/img/banner') ? (
-                  <img src={s.img} alt={s.couple} onError={(e) => { e.currentTarget.style.display = 'none'; }} />
+                {!isDummyStoryImg(s.img) ? (
+                  <img src={resolveStoryImage(s.img)} alt={s.couple} onError={handleStoryImageError(s.img)} />
                 ) : null}
                 <div className="s-body"><h3>{s.couple}</h3>
                   <small className="muted"><i className="fa-solid fa-ring" /> Married {fmt(s.married)}{s.parish ? ' • ' + s.parish : ''}</small>

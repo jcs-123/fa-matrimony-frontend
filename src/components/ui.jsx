@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { STATUS_LABEL, uniquePhotos } from '../lib/utils';
+import { handleMemberPhotoError, resolveMemberPhoto, STATUS_LABEL, uniquePhotos } from '../lib/utils';
 
 export const Loading = ({ full, text = 'Loading…' }) => (
   <div className={'loading' + (full ? ' full' : '')}><i className="fa-solid fa-heart fa-beat" /> {text}</div>
@@ -43,7 +43,7 @@ export function Gallery({ member, badge = 'Verified' }) {
   return (
     <div>
       <div className="photo-main">
-        <img src={photos[i] || '/img/logo.png'} alt={member?.name || ''} />
+        <img key={photos[i] || 'empty'} src={resolveMemberPhoto(photos[i])} onError={handleMemberPhotoError(photos[i])} alt={member?.name || ''} />
         {badge && <span className="badge badge-online">{badge}</span>}
         {photos.length > 1 && <>
           <button className="photo-nav prev" aria-label="Previous photo" onClick={() => go(i - 1)}><i className="fa-solid fa-chevron-left" /></button>
@@ -52,7 +52,7 @@ export function Gallery({ member, badge = 'Verified' }) {
       </div>
       {photos.length > 1 && (
         <div className="thumbs">
-          {photos.slice(0, 4).map((p, k) => <img key={k} src={p} alt="" className={k === i ? 'on' : ''} onClick={() => setI(k)} />)}
+          {photos.slice(0, 4).map((p, k) => <img key={k} src={resolveMemberPhoto(p)} onError={handleMemberPhotoError(p)} alt="" className={k === i ? 'on' : ''} onClick={() => setI(k)} />)}
         </div>
       )}
     </div>

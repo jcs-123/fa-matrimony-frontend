@@ -3,7 +3,7 @@
    Same function names / return shapes as the mock API.
    Base URL comes from VITE_API_BASE_URL. Auth = Bearer token.
    ============================================================ */
-import { compressImageFile, fileToDataUrl } from '../lib/utils';
+import { compressImageFile, extractImageFileName } from '../lib/utils';
 
 const BASE = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '');
 let token = null;
@@ -75,56 +75,62 @@ async function multipart(fields, files = {}) {
   return fd;
 }
 
-const readFileAsDataUrl = (file) => new Promise((resolve) => {
-  if (!file) return resolve(null);
-  if (file.type?.startsWith('image/')) return fileToDataUrl(file, 900, 0.78).then(resolve);
-  const reader = new FileReader();
-  reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : null);
-  reader.onerror = () => resolve(null);
-  reader.readAsDataURL(file);
-});
+function normalizeMemberMediaPayload(b) {
+  if (!b || typeof b !== 'object') return b;
+  const next = { ...b };
+  if (Array.isArray(next.photos)) {
+    next.photos = next.photos.map((p) => extractImageFileName(p)).filter(Boolean);
+  }
+  if (next.idProof && typeof next.idProof === 'object') {
+    const fn = extractImageFileName(next.idProof.url || next.idProof.file || '');
+    next.idProof = {
+      ...next.idProof,
+      file: fn || extractImageFileName(next.idProof.file || ''),
+      url: fn || ''
+    };
+  }
+  if (next.parishLetter && typeof next.parishLetter === 'object') {
+    const fn = extractImageFileName(next.parishLetter.url || next.parishLetter.file || '');
+    next.parishLetter = {
+      ...next.parishLetter,
+      file: fn || extractImageFileName(next.parishLetter.file || ''),
+      url: fn || ''
+    };
+  }
+  return next;
+}
 
-async function syncMemberPhotos(memberId, files = {}) {
+async function normalizeRegisteredMemberFiles(res) {
   try {
-    if (!memberId) return;
-    const rawPhotos = (files.photos || []).filter(Boolean);
-    const dataUrls = (await Promise.all(rawPhotos.map((f) => fileToDataUrl(f, 500, 0.72)))).filter(Boolean);
-    const idProofDataUrl = files.idProof ? await readFileAsDataUrl(files.idProof) : null;
-    const parishLetterDataUrl = files.parishLetter ? await readFileAsDataUrl(files.parishLetter) : null;
-    if (dataUrls.length || idProofDataUrl || parishLetterDataUrl) {
-      if (token) {
-        try {
-          const patchPayload = {};
-          if (dataUrls.length) patchPayload.photos = dataUrls;
-          if (idProofDataUrl) {
-            patchPayload.idProof = {
-              type: 'Aadhaar / ID',
-              file: files.idProof?.name || 'id-proof.pdf',
-              verified: false,
-              url: idProofDataUrl
-            };
-          }
-          if (parishLetterDataUrl) {
-            patchPayload.parishLetter = {
-              file: files.parishLetter?.name || 'parish-letter.pdf',
-              url: parishLetterDataUrl
-            };
-          }
-          await patch(`/admin/members/${memberId}`, patchPayload);
-        } catch {
-          // ignore if current token is not admin
-        }
+    if (!res?.id || !token) return res;
+    const member = await get(`/admin/members/${res.id}`).catch(() => null);
+    if (!member) return res;
+    const patchPayload = {};
+    if (Array.isArray(member.photos) && member.photos.length) {
+      const cleanPhotos = member.photos.map((p) => extractImageFileName(p)).filter(Boolean);
+      if (cleanPhotos.some((p, i) => p !== member.photos[i])) {
+        patchPayload.photos = cleanPhotos;
       }
-      await post('/__sync-member-photos', {
-        id: memberId,
-        photos: dataUrls,
-        idProofDataUrl,
-        parishLetterDataUrl
-      });
+    }
+    if (member.idProof && typeof member.idProof === 'object') {
+      const fn = extractImageFileName(member.idProof.url || member.idProof.file || '');
+      if (fn && (member.idProof.url !== fn || member.idProof.file !== fn)) {
+        patchPayload.idProof = { ...member.idProof, file: fn, url: fn };
+      }
+    }
+    if (member.parishLetter && typeof member.parishLetter === 'object') {
+      const fn = extractImageFileName(member.parishLetter.url || member.parishLetter.file || '');
+      if (fn && (member.parishLetter.url !== fn || member.parishLetter.file !== fn)) {
+        patchPayload.parishLetter = { ...member.parishLetter, file: fn, url: fn };
+      }
+    }
+    if (Object.keys(patchPayload).length > 0) {
+      await patch(`/admin/members/${res.id}`, patchPayload);
     }
   } catch {
-    // ignore if sync endpoint is unavailable
+    // ignore if non-admin or unavailable
   }
+  return res;
 }
 
 export const httpApi = {
@@ -193,10 +199,6 @@ export const httpApi = {
   getStories: () => get('/stories'),
   submitEnquiry: async (b, photoFile) => {
     if (photoFile) {
-      const dataUrl = await fileToDataUrl(photoFile, 800, 0.78);
-      if (dataUrl) {
-        return post('/enquiries', { ...b, photo: dataUrl });
-      }
       const comp = await compressImageFile(photoFile, 1000, 0.78);
       const fd = new FormData();
       Object.entries(b).forEach(([k, v]) => { if (v !== undefined && v !== null) fd.append(k, v); });
@@ -206,19 +208,20 @@ export const httpApi = {
     return post('/enquiries', b);
   },
   uploadPhoto: async (file) => {
-    const dataUrl = await fileToDataUrl(file, 800, 0.78);
-    if (dataUrl) {
-      return { ok: true, url: dataUrl };
-    }
     const comp = await compressImageFile(file, 1000, 0.78);
     const fd = new FormData();
     fd.append('photo', comp);
-    return request('POST', '/upload/photo', undefined, { form: fd });
+    const res = await request('POST', '/upload/photo', undefined, { form: fd });
+    const fileName = extractImageFileName(res?.filename || res?.file || res?.url || '');
+    return {
+      ...(res || {}),
+      filename: fileName,
+      url: res?.url || (fileName ? `/uploads/photos/${fileName}` : '')
+    };
   },
   register: async (fields, files) => {
     const res = await request('POST', '/members/register', undefined, { form: await multipart(fields, files) });
-    if (res?.id) await syncMemberPhotos(res.id, files);
-    return res;
+    return normalizeRegisteredMemberFiles(res);
   },
 
   // member – own account
@@ -310,10 +313,9 @@ export const httpApi = {
   getMember: (id) => get(`/admin/members/${id}`),
   createMember: async (fields, files) => {
     const res = await request('POST', '/members/register', undefined, { form: await multipart(fields, files) });
-    if (res?.id) await syncMemberPhotos(res.id, files);
-    return res;
+    return normalizeRegisteredMemberFiles(res);
   },
-  updateMember: (id, b) => patch(`/admin/members/${id}`, b),
+  updateMember: (id, b) => patch(`/admin/members/${id}`, normalizeMemberMediaPayload(b)),
   setPayment: (id, paid) => post(`/admin/members/${id}/payment`, { paid }),
   setIdVerified: (id, verified) => post(`/admin/members/${id}/id-verified`, { verified }),
   approveMember: (id) => post(`/admin/members/${id}/approve`),
@@ -323,29 +325,68 @@ export const httpApi = {
   deleteMember: (id) => del(`/admin/members/${id}`),
   notifyRenewal: (ids) => post('/admin/notifications/renewal', { ids }),
   replacePhoto: async (id, index, file) => {
-    const dataUrl = await fileToDataUrl(file, 700, 0.76);
-    if (dataUrl) {
-      const m = await get(`/admin/members/${id}`);
-      const photos = Array.isArray(m?.photos) ? [...m.photos] : [];
-      photos[index] = dataUrl;
-      return patch(`/admin/members/${id}`, { photos });
-    }
+    const comp = await compressImageFile(file, 1000, 0.78);
     const fd = new FormData();
     fd.append('index', index);
-    fd.append('photo', file);
-    return request('POST', `/admin/members/${id}/photos`, undefined, { form: fd });
+    fd.append('photo', comp);
+    let uploaded;
+    try {
+      uploaded = await request('POST', `/admin/members/${id}/photos`, undefined, { form: fd });
+    } catch {
+      const up = await httpApi.uploadPhoto(comp);
+      const m = await get(`/admin/members/${id}`);
+      const photos = Array.isArray(m?.photos) ? m.photos.map((p) => extractImageFileName(p)) : [];
+      photos[index] = extractImageFileName(up?.filename || up?.url || '');
+      return patch(`/admin/members/${id}`, { photos: photos.filter(Boolean) });
+    }
+    if (Array.isArray(uploaded?.photos)) {
+      const cleanPhotos = uploaded.photos.map((p) => extractImageFileName(p)).filter(Boolean);
+      if (cleanPhotos.some((p, i) => p !== uploaded.photos[i])) {
+        return patch(`/admin/members/${id}`, { photos: cleanPhotos });
+      }
+    }
+    return uploaded;
   },
   replaceDocument: async (id, file, field = 'idProof') => {
-    const dataUrl = await readFileAsDataUrl(file);
-    if (!dataUrl) throw new ApiError('Could not read document file');
+    const uploadFile = file?.type?.startsWith('image/')
+      ? await compressImageFile(file, 1000, 0.78)
+      : file;
+    let uploaded = null;
+    try {
+      const fd = new FormData();
+      fd.append('field', field);
+      fd.append(field, uploadFile);
+      fd.append('document', uploadFile);
+      uploaded = await request('POST', `/admin/members/${id}/documents`, undefined, { form: fd });
+    } catch {
+      try {
+        const fd = new FormData();
+        fd.append('document', uploadFile);
+        uploaded = await request('POST', '/upload/document', undefined, { form: fd });
+      } catch {
+        const fd = new FormData();
+        fd.append('photo', uploadFile);
+        uploaded = await request('POST', '/upload/photo', undefined, { form: fd });
+      }
+    }
+    const uploadedDoc = uploaded?.[field];
+    const fileName = extractImageFileName(
+      uploadedDoc?.url ||
+      uploadedDoc?.file ||
+      uploaded?.filename ||
+      uploaded?.file ||
+      uploaded?.url ||
+      uploadFile?.name ||
+      ''
+    );
     const m = await get(`/admin/members/${id}`);
     const existing = m?.[field] || {};
     return patch(`/admin/members/${id}`, {
       [field]: {
         ...existing,
-        type: existing.type || 'Aadhaar / ID',
-        file: file.name || existing.file || 'id-proof.pdf',
-        url: dataUrl
+        ...(field === 'idProof' ? { type: existing.type || 'Aadhaar / ID' } : {}),
+        file: fileName || extractImageFileName(existing.file || ''),
+        url: fileName
       }
     });
   },
@@ -359,8 +400,8 @@ export const httpApi = {
   listEnquiries: (status) => get('/admin/enquiries', { status }),
   updateEnquiry: (id, b) => patch(`/admin/enquiries/${id}`, b),
   listAdminStories: () => get('/admin/stories'),
-  createAdminStory: (b) => post('/admin/stories', b),
-  updateAdminStory: (id, b) => patch(`/admin/stories/${id}`, b),
+  createAdminStory: (b) => post('/admin/stories', b && 'img' in b ? { ...b, img: extractImageFileName(b.img) } : b),
+  updateAdminStory: (id, b) => patch(`/admin/stories/${id}`, b && 'img' in b ? { ...b, img: extractImageFileName(b.img) } : b),
   deleteAdminStory: (id) => del(`/admin/stories/${id}`),
   listUserReports: (status) => get('/admin/user-reports', status ? { status } : undefined),
   updateReportStatus: (id, status) => patch(`/admin/user-reports/${id}`, { status }),

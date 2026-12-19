@@ -3,7 +3,7 @@ import api from '../../api';
 import { useAsync } from '../../lib/useAsync';
 import { useToast } from '../../context/ToastContext';
 import { adminChanged } from '../../components/AdminLayout';
-import { fmt } from '../../lib/utils';
+import { fmt, handleMemberPhotoError, resolveMemberPhoto } from '../../lib/utils';
 import { Loading } from '../../components/ui';
 
 export default function Married() {
@@ -32,7 +32,7 @@ export default function Married() {
         const partner = x.partnerId && rows.find((r) => r.id === x.partnerId);
         return (
           <div key={m.id} className="q-card">
-            <img src={m.photos[0]} alt="" />
+            <img src={resolveMemberPhoto(m.photos?.[0])} onError={handleMemberPhotoError(m.photos?.[0])} alt="" />
             <div>
               <h4><Link to={`/admin/verify/${m.id}`}>{m.name}</Link> <span className="pill s-married">Married</span>{x.viaPlatform && <span className="pill s-active" style={{ marginLeft: 6 }}>Met here 💞</span>}</h4>
               <div className="meta">{m.id} • {m.gender}, {m.age} • {m.diocese} • {m.email}</div>
