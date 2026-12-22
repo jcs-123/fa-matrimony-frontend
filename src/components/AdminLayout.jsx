@@ -12,6 +12,7 @@ const TITLES = [
   ['/admin/reports', 'Monthly Reports', 'Active, inactive, on-hold, married and pending members – month by month'],
   ['/admin/moderation', 'Reports & Blocks', 'Reported users with reasons, flagged messages, and platform block list'],
   ['/admin/enquiries', 'Enquiries', 'Messages from the Contact page and success-story submissions'],
+  ['/admin/edit-history', 'Profile Edit History', 'Review member detail & photo updates – approve to apply changes to their profile'],
   ['/admin/stories', 'Success Stories', 'Manage published couple stories and testimonials directly in database'],
   ['/admin', 'Dashboard', new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) + ' • Overview']
 ];
@@ -21,12 +22,16 @@ export default function AdminLayout() {
   const nav = useNavigate();
   const loc = useLocation();
   const [sum, setSum] = useState(() => api.peekAdminSummary?.() || null);
+  const [pendingEdits, setPendingEdits] = useState(0);
   const [members, setMembers] = useState(() => api.peekMembers?.({ sort: 'new' }) || null);
   const [membersLoading, setMembersLoading] = useState(() => !api.peekMembers?.({ sort: 'new' }));
   const [membersError, setMembersError] = useState(null);
   const membersReqId = useRef(0);
 
   const loadSum = useCallback((force = false) => {
+    api.listEditHistory?.('pending', null, force)
+      .then((list) => setPendingEdits(Array.isArray(list) ? list.length : 0))
+      .catch(() => {});
     return api.adminSummary(force).then(setSum).catch(() => {});
   }, []);
 
@@ -89,16 +94,22 @@ export default function AdminLayout() {
     return () => window.removeEventListener('fa:admin-changed', onChanged);
   }, [loadSum, loadMembers]);
 
+  const effectivePendingEdits = sum?.pendingEdits ?? pendingEdits;
+  const effectiveOpenEnquiries = sum?.pendingEdits !== undefined
+    ? sum.openEnquiries
+    : Math.max(0, (sum?.openEnquiries || 0) - pendingEdits);
+
   const items = [
     ['/admin', 'fa-solid fa-gauge-high', 'Dashboard', null, true],
     ['/admin/members', 'fa-solid fa-users', 'Registrations', sum?.counts?.pending],
     ['/admin/verify', 'fa-solid fa-user-check', 'Verify Profile'],
+    ['/admin/edit-history', 'fa-solid fa-clock-rotate-left', 'Edit History', effectivePendingEdits],
     ['/admin/lookups', 'fa-solid fa-list-check', 'Job, Parish & Edu'],
     ['/admin/holds', 'fa-solid fa-circle-pause', 'Hold Requests', sum?.holdRequests],
     ['/admin/married', 'fa-solid fa-ring', 'Married – Delete', sum?.marriedToDelete],
     ['/admin/reports', 'fa-solid fa-chart-column', 'Monthly Reports'],
     ['/admin/moderation', 'fa-solid fa-shield-halved', 'Reports & Blocks', sum?.reports],
-    ['/admin/enquiries', 'fa-regular fa-envelope', 'Enquiries', sum?.openEnquiries],
+    ['/admin/enquiries', 'fa-regular fa-envelope', 'Enquiries', effectiveOpenEnquiries],
     ['/admin/stories', 'fa-solid fa-heart', 'Success Stories', sum?.totalStories]
   ];
   return (
@@ -126,7 +137,8 @@ export default function AdminLayout() {
           </div>
           <Outlet
             context={{
-              summary: sum,
+              summary: sum ? { ...sum, pendingEdits: effectivePendingEdits, openEnquiries: effectiveOpenEnquiries } : sum,
+              pendingEdits: effectivePendingEdits,
               reloadSummary: loadSum,
               members,
               membersLoading,

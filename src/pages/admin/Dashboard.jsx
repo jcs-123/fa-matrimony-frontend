@@ -53,7 +53,7 @@ function buildTrendFromMembers(list, months = 7) {
 }
 
 export default function Dashboard() {
-  const { summary: apiSummary, reloadSummary, members: recent, reloadMembers } = useOutletContext();
+  const { summary: apiSummary, pendingEdits, reloadSummary, members: recent, reloadMembers } = useOutletContext();
   const toast = useToast();
   const { data: apiTrend } = useAsync(() => api.trend(7).catch(() => null), [], { initialData: () => api.peekTrend?.(7) });
   const s = useMemo(() => apiSummary || buildSummaryFromMembers(recent), [apiSummary, recent]);
@@ -103,8 +103,9 @@ export default function Dashboard() {
             </Link>
           </div>
         </div>
-        <div className="queue-links q4">
+        <div className="queue-links q5">
           <Link to="/admin/members?status=pending"><span className="ico"><i className="fa-solid fa-user-check" /></span><div><b>{s ? (c.pending || 0) : '—'}</b><span className="t">Registrations to verify</span></div></Link>
+          <Link to="/admin/edit-history"><span className="ico"><i className="fa-solid fa-clock-rotate-left" /></span><div><b>{s ? (s.pendingEdits ?? pendingEdits ?? 0) : (pendingEdits ?? '—')}</b><span className="t">Profile edits to approve</span></div></Link>
           <Link to="/admin/holds"><span className="ico"><i className="fa-solid fa-circle-pause" /></span><div><b>{s ? (s.holdRequests ?? 0) : '—'}</b><span className="t">Hold requests</span></div></Link>
           <Link to="/admin/married"><span className="ico"><i className="fa-solid fa-ring" /></span><div><b>{s ? (s.marriedToDelete ?? 0) : '—'}</b><span className="t">Married – delete accounts</span></div></Link>
           <Link to="/admin/enquiries"><span className="ico"><i className="fa-regular fa-envelope" /></span><div><b>{s ? (s.openEnquiries ?? 0) : '—'}</b><span className="t">Open enquiries</span></div></Link>

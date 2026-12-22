@@ -4,6 +4,16 @@
    Base URL comes from VITE_API_BASE_URL. Auth = Bearer token.
    ============================================================ */
 import { compressImageFile, extractImageFileName } from '../lib/utils';
+import {
+  buildPatchFromEditRecord,
+  encodeEditEnquiryMessage,
+  getMemberEditMirror,
+  isProfileEditEnquiry,
+  normalizeEnquiryToEditItem,
+  PROFILE_EDIT_SUBJECT,
+  recordAdminEditDecision,
+  saveMemberEditMirror
+} from '../lib/profileEdits';
 
 const BASE = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '');
 let token = null;
@@ -716,5 +726,128 @@ export const httpApi = {
     invalidateAdminCache();
     return r;
   },
+
+  // member & admin – profile edit requests & edit history
+  submitProfileEdit: async (member, { changes, photosBefore, photosAfter, photosChanged, patchPayload, note }) => {
+    const submittedAt = new Date().toISOString();
+    const record = {
+      memberId: member.id,
+      memberName: member.name,
+      memberDiocese: member.diocese || '',
+      memberGender: member.gender || '',
+      memberAge: member.age || '',
+      changes: changes || [],
+      photosBefore: photosBefore || [],
+      photosAfter: photosAfter || [],
+      photosChanged: Boolean(photosChanged),
+      patchPayload: patchPayload || {},
+      note: (note || '').trim(),
+      submittedAt
+    };
+
+    try {
+      const nativeRes = await post('/me/profile-edits', record);
+      invalidateAdminCache();
+      return nativeRes;
+    } catch (err) {
+      if (err?.status !== 404 && err?.status !== 405) throw err;
+    }
+
+    const enqRes = await post('/enquiries', {
+      type: 'contact',
+      name: member.name,
+      email: member.email,
+      phone: member.mobile || '',
+      memberId: member.id,
+      subject: PROFILE_EDIT_SUBJECT,
+      message: encodeEditEnquiryMessage(record)
+    });
+    const savedId = enqRes?.id || enqRes?._id || `ED-${Date.now()}`;
+    const localItem = {
+      id: savedId,
+      ...record,
+      status: 'pending'
+    };
+    saveMemberEditMirror(member.id, localItem);
+    invalidateAdminCache();
+    return localItem;
+  },
+
+  getMyProfileEdits: async (member) => {
+    try {
+      const nativeList = await get('/me/profile-edits');
+      if (Array.isArray(nativeList)) return nativeList;
+    } catch (err) {
+      if (err?.status !== 404 && err?.status !== 405) throw err;
+    }
+    return getMemberEditMirror(member);
+  },
+
+  listEditHistory: async (status = 'all', membersList = null, force = false) => {
+    try {
+      const nativeList = await cachedGet('/admin/edit-history', status && status !== 'all' ? { status } : undefined, { force });
+      if (Array.isArray(nativeList)) return nativeList;
+    } catch (err) {
+      if (err?.status !== 404 && err?.status !== 405) throw err;
+    }
+    const enquiries = await cachedGet('/admin/enquiries', { status: 'all' }, { force });
+    const membersById = Array.isArray(membersList)
+      ? new Map(membersList.map((m) => [m.id, m]))
+      : null;
+    const all = (Array.isArray(enquiries) ? enquiries : [])
+      .filter(isProfileEditEnquiry)
+      .map((e) => normalizeEnquiryToEditItem(e, membersById))
+      .sort((a, b) => String(b.submittedAt || '').localeCompare(String(a.submittedAt || '')));
+    if (!status || status === 'all') return all;
+    return all.filter((x) => x.status === status);
+  },
+
+  approveEditRequest: async (editItem, note = '', decidedBy = 'Admin') => {
+    try {
+      const nativeRes = await post(`/admin/edit-history/${editItem.id}/approve`, { note });
+      invalidateAdminCache();
+      if (nativeRes?.member?.id) setCacheEntry(`/admin/members/${nativeRes.member.id}`, undefined, nativeRes.member);
+      return nativeRes;
+    } catch (err) {
+      if (err?.status !== 404 && err?.status !== 405) throw err;
+    }
+
+    const freshMember = await get(`/admin/members/${editItem.memberId}`).catch(() => null);
+    const patchPayload = buildPatchFromEditRecord(editItem, freshMember || {});
+    const updatedMember = await httpApi.updateMember(editItem.memberId, patchPayload);
+    try {
+      await patch(`/admin/enquiries/${editItem.id}`, { status: 'closed', decision: 'approved', note });
+    } catch {
+      await patch(`/admin/enquiries/${editItem.id}`, { status: 'closed' });
+    }
+    recordAdminEditDecision(editItem.id, 'approved', note, decidedBy);
+    invalidateAdminCache();
+    return {
+      edit: { ...editItem, status: 'approved', adminNote: note, decidedBy, decidedAt: new Date().toISOString() },
+      member: updatedMember
+    };
+  },
+
+  rejectEditRequest: async (editItem, note = '', decidedBy = 'Admin') => {
+    try {
+      const nativeRes = await post(`/admin/edit-history/${editItem.id}/reject`, { note });
+      invalidateAdminCache();
+      return nativeRes;
+    } catch (err) {
+      if (err?.status !== 404 && err?.status !== 405) throw err;
+    }
+
+    try {
+      await patch(`/admin/enquiries/${editItem.id}`, { status: 'closed', decision: 'rejected', note });
+    } catch {
+      await patch(`/admin/enquiries/${editItem.id}`, { status: 'closed' });
+    }
+    recordAdminEditDecision(editItem.id, 'rejected', note, decidedBy);
+    invalidateAdminCache();
+    return {
+      edit: { ...editItem, status: 'rejected', adminNote: note, decidedBy, decidedAt: new Date().toISOString() }
+    };
+  },
+
   resetDemo: () => Promise.reject(new ApiError('Reset is only available in mock mode.'))
 };

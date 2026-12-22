@@ -4,8 +4,10 @@ import api from '../../api';
 import { useAsync } from '../../lib/useAsync';
 import { useAuth } from '../../context/AuthContext';
 import { useToast } from '../../context/ToastContext';
-import { addMonths, completionItems, fmt, fmtShort, iso } from '../../lib/utils';
+import { addMonths, completionItems, fmt, fmtShort, handleMemberPhotoError, iso, resolveMemberPhoto } from '../../lib/utils';
+import { formatDiffValue } from '../../lib/profileEdits';
 import PageHero from '../../components/PageHero';
+import EditProfileModal from '../../components/EditProfileModal';
 import { ErrorBox, Gallery, Loading, Modal, Notice, Pill } from '../../components/ui';
 import { BASE_TABS, ProfileHeader, SideCards, TabPanel, Tabs } from '../../components/ProfileParts';
 
@@ -20,8 +22,21 @@ export default function MyProfile() {
   const [tab, setTab] = useState(hash === '#account' || search.includes('hold=1') ? 'account' : 'basic');
   const [focusKey, setFocusKey] = useState(null);
   const [showPendingBar, setShowPendingBar] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
+  const [editTab, setEditTab] = useState('basic');
+  const [myEdits, setMyEdits] = useState([]);
+  const [showPendingDetails, setShowPendingDetails] = useState(false);
   useEffect(() => { if (hash === '#account') { setTab('account'); setTimeout(() => document.getElementById('acct')?.scrollIntoView({ behavior: 'smooth' }), 200); } }, [hash]);
   useEffect(() => { if (m?.notifications?.some((n) => !n.read)) api.markNotificationsRead().catch(() => {}); }, [m]);
+  useEffect(() => {
+    if (!m?.id) return;
+    api.getMyProfileEdits(m).then((list) => setMyEdits(Array.isArray(list) ? list : [])).catch(() => {});
+  }, [m]);
+
+  const openEditor = (targetTab = 'basic') => {
+    setEditTab(targetTab);
+    setEditOpen(true);
+  };
 
   const goToPendingField = (item) => {
     if (!item) return;
@@ -54,6 +69,8 @@ export default function MyProfile() {
   const isExpired = m.status === 'expired' || (m.daysLeft !== null && m.daysLeft < 0);
   const isExpiring = !isExpired && (m.status === 'expiring' || (m.daysLeft !== null && m.daysLeft <= 15));
   const pendingFields = completionItems(m).filter((i) => !i.done);
+  const pendingEdit = myEdits.find((e) => e.status === 'pending');
+  const latestResolvedEdit = !pendingEdit ? myEdits[0] : null;
 
   return (
     <main className="page">
@@ -61,6 +78,9 @@ export default function MyProfile() {
       <div className="container pd-layout">
         <aside id="pf-photos" className={'card pd-left' + (focusKey === 'photos' ? ' pf-pending-highlight' : '')}>
           <Gallery member={m} badge={onHold ? 'On Hold' : isExpired ? 'Expired' : 'Verified'} />
+          <button type="button" className="btn btn-outline" onClick={() => openEditor('photos')}>
+            <i className="fa-solid fa-camera" /> Upload / Edit Photos
+          </button>
           {onHold ? (
             <Notice type="" icon="fa-solid fa-circle-pause" style={{ marginTop: 12, background: '#eef3fd', borderColor: '#c9d7f3', color: '#22427d' }}>Account on hold until <b>{fmt(m.hold.until)}</b>. Your profile is hidden.</Notice>
           ) : isExpired ? (
@@ -83,8 +103,11 @@ export default function MyProfile() {
             </Link>
           )}
 
+          <button type="button" className="btn btn-primary" onClick={() => openEditor(BASE_TABS.some(([k]) => k === tab) ? tab : 'basic')}>
+            <i className="fa-solid fa-pen-to-square" /> Edit Profile Details
+          </button>
           {!onHold && !isExpired && <>
-            <Link to="/match" className="btn btn-primary"><i className="fa-solid fa-heart" /> Find Matches</Link>
+            <Link to="/match" className="btn btn-outline"><i className="fa-solid fa-heart" /> Find Matches</Link>
             <Link to="/chat" className="btn btn-outline"><i className="fa-regular fa-comments" /> My Messages ({m.stats.matches})</Link>
           </>}
           <button className="btn btn-outline" onClick={() => setTab('account')}><i className="fa-solid fa-gear" /> Account &amp; Hold</button>
@@ -92,6 +115,73 @@ export default function MyProfile() {
         </aside>
 
         <section className="pd-mid">
+          {pendingEdit && (
+            <div className="notice edit-pending-banner" style={{ marginBottom: 4, flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
+                  <i className="fa-regular fa-hourglass-half" style={{ marginTop: 3 }} />
+                  <div>
+                    <b>Profile changes pending Admin approval</b>
+                    <div style={{ fontSize: 13, marginTop: 2 }}>
+                      Submitted on {fmt(pendingEdit.submittedAt)} {fmtShort(pendingEdit.submittedAt)}
+                      {pendingEdit.changes?.length ? ` • ${pendingEdit.changes.length} detail field${pendingEdit.changes.length > 1 ? 's' : ''}` : ''}
+                      {pendingEdit.photosChanged ? ' • Photo update' : ''}. Your profile will update automatically once approved.
+                    </div>
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button type="button" className="btn btn-outline btn-sm" onClick={() => setShowPendingDetails((v) => !v)}>
+                    {showPendingDetails ? 'Hide changes' : 'View submitted changes'}
+                  </button>
+                  <button type="button" className="btn btn-primary btn-sm" onClick={() => openEditor('basic')}>
+                    <i className="fa-solid fa-pen" /> Edit Again
+                  </button>
+                </div>
+              </div>
+              {showPendingDetails && (
+                <div className="edit-pending-preview">
+                  {pendingEdit.changes?.length > 0 && (
+                    <div className="edit-pending-list">
+                      {pendingEdit.changes.map((c) => (
+                        <div key={c.key} className="edit-pending-item">
+                          <span className="muted">{c.label}:</span>
+                          <span>{formatDiffValue(c.before)}</span>
+                          <i className="fa-solid fa-arrow-right wine" style={{ fontSize: 11 }} />
+                          <b>{formatDiffValue(c.after)}</b>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {pendingEdit.photosChanged && (
+                    <div style={{ marginTop: 8 }}>
+                      <small className="muted" style={{ display: 'block', marginBottom: 6 }}>Submitted Photos (pending approval):</small>
+                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                        {(pendingEdit.photosAfter || []).map((ph, idx) => (
+                          <img
+                            key={`${ph}-${idx}`}
+                            src={resolveMemberPhoto(ph)}
+                            onError={handleMemberPhotoError(ph)}
+                            alt=""
+                            style={{ width: 54, height: 54, borderRadius: 8, objectFit: 'cover', border: '1px solid var(--line)' }}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+          {latestResolvedEdit?.status === 'approved' && (
+            <Notice type="ok" icon="fa-solid fa-circle-check" style={{ marginBottom: 4 }}>
+              Your recent profile update (submitted {fmt(latestResolvedEdit.submittedAt)}) has been <b>approved</b> and applied to your profile.
+            </Notice>
+          )}
+          {latestResolvedEdit?.status === 'rejected' && (
+            <Notice type="err" icon="fa-solid fa-circle-exclamation" style={{ marginBottom: 4 }}>
+              Your profile update (submitted {fmt(latestResolvedEdit.submittedAt)}) was not approved{latestResolvedEdit.adminNote ? `: ${latestResolvedEdit.adminNote}` : '.'}
+            </Notice>
+          )}
           {isExpired && (
             <div className="notice err" style={{ marginBottom: 16, padding: '16px 20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
               <div>
@@ -132,7 +222,16 @@ export default function MyProfile() {
             </div>
           )}
           <div className="card" style={{ paddingBottom: 0 }}>
-            <ProfileHeader m={m} highlightKey={focusKey} />
+            <ProfileHeader m={m} highlightKey={focusKey}>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
+                <button type="button" className="btn btn-outline btn-sm" onClick={() => openEditor(BASE_TABS.some(([k]) => k === tab) ? tab : 'basic')}>
+                  <i className="fa-solid fa-pen-to-square" /> Edit Details
+                </button>
+                <button type="button" className="btn btn-outline btn-sm" onClick={() => openEditor('photos')}>
+                  <i className="fa-solid fa-camera" /> Edit Photos
+                </button>
+              </div>
+            </ProfileHeader>
             <Tabs tabs={[...BASE_TABS, ['account', 'fa-solid fa-gear', 'Account & Hold']]} tab={tab} setTab={setTab} />
           </div>
           {showPendingBar && pendingFields.length > 0 && (
@@ -150,16 +249,17 @@ export default function MyProfile() {
                     {item.label}
                   </button>
                 ))}
-                <Link
-                  className="wine"
-                  to={`/contact?${new URLSearchParams({
-                    subject: 'Update Profile Details',
-                    message: `Profile ID: ${m.id}\nPlease update the following pending profile field${pendingFields.length > 1 ? 's' : ''}:\n${pendingFields.map((item) => `- ${item.label}: `).join('\n')}`
-                  }).toString()}`}
-                  style={{ fontSize: 12.5, fontWeight: 600, marginLeft: 4 }}
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => {
+                    const activeItem = pendingFields.find((x) => x.key === focusKey) || pendingFields[0];
+                    const nextTab = activeItem?.key === 'photos' ? 'photos' : (activeItem?.tab || 'basic');
+                    openEditor(nextTab);
+                  }}
                 >
-                  Request update &rarr;
-                </Link>
+                  <i className="fa-solid fa-pen-to-square" /> Edit Pending Fields &rarr;
+                </button>
               </div>
               <button type="button" onClick={() => { setShowPendingBar(false); setFocusKey(null); }} aria-label="Dismiss" style={{ background: 'none', border: 0, cursor: 'pointer', color: 'inherit', padding: 4 }}>
                 <i className="fa-solid fa-xmark" />
@@ -185,6 +285,16 @@ export default function MyProfile() {
             <div className="row"><i className="fa-solid fa-heart" /><span className="muted">Liked You</span><span>{m.stats.likedMe}</span></div>
           </div></>} />
       </div>
+      <EditProfileModal
+        open={editOpen}
+        onClose={() => setEditOpen(false)}
+        member={m}
+        initialTab={editTab}
+        onSubmitted={() => {
+          api.getMyProfileEdits(m).then((list) => setMyEdits(Array.isArray(list) ? list : [])).catch(() => {});
+          reload();
+        }}
+      />
     </main>
   );
 }

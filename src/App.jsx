@@ -30,6 +30,7 @@ import Enquiries from './pages/admin/Enquiries';
 import AdminStories from './pages/admin/Stories';
 import Moderation from './pages/admin/Moderation';
 import Lookups from './pages/admin/Lookups';
+import EditHistory from './pages/admin/EditHistory';
 
 function ScrollTop() {
   const { pathname } = useLocation();
@@ -74,6 +75,7 @@ export default function App() {
           <Route path="reports" element={<Reports />} />
           <Route path="moderation" element={<Moderation />} />
           <Route path="enquiries" element={<Enquiries />} />
+          <Route path="edit-history" element={<EditHistory />} />
           <Route path="stories" element={<AdminStories />} />
           <Route path="*" element={<Navigate to="/admin" replace />} />
         </Route>

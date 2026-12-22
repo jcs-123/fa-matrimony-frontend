@@ -209,36 +209,66 @@ function uploadsAndSyncPlugin(apiTarget) {
           }
         }
 
-        // If a PDF document was requested and not found by exact name, serve an existing local PDF or valid fallback PDF
-        if (ext === '.pdf') {
-          try {
-            const existingPdfs = fs.readdirSync(docsDir).filter((f) => f.toLowerCase().endsWith('.pdf'));
-            if (existingPdfs.length > 0) {
-              const fallbackPdfPath = path.join(docsDir, existingPdfs[0]);
-              res.writeHead(200, {
-                'Content-Type': 'application/pdf',
-                'Cache-Control': 'no-cache'
-              });
-              fs.createReadStream(fallbackPdfPath).pipe(res);
-              return;
+        (async () => {
+          const encBase = encodeURIComponent(baseName);
+          const remoteUrls = [...new Set([
+            `${apiTarget}${cleanUrl}`,
+            `${apiTarget}/uploads/photos/${encBase}`,
+            `${apiTarget}/uploads/documents/${encBase}`,
+            `${apiTarget}/uploads/${encBase}`,
+            `${apiTarget}/api/uploads/photos/${encBase}`,
+            `${apiTarget}/api/uploads/${encBase}`
+          ])];
+
+          for (const remoteUrl of remoteUrls) {
+            try {
+              const r = await fetch(remoteUrl);
+              const ct = (r.headers.get('content-type') || '').toLowerCase();
+              if (r.ok && (ct.startsWith('image/') || ct.includes('pdf') || ct.includes('octet-stream'))) {
+                const buf = Buffer.from(await r.arrayBuffer());
+                res.writeHead(200, {
+                  'Content-Type': ct || MIME_MAP[ext] || 'application/octet-stream',
+                  'Cache-Control': 'public, max-age=3600'
+                });
+                res.end(buf);
+                return;
+              }
+            } catch {
+              // try next remote candidate
             }
-          } catch {
-            // ignore
           }
+
+          // If a PDF document was requested and not found locally or remotely, serve fallback PDF
+          if (ext === '.pdf') {
+            try {
+              const existingPdfs = fs.readdirSync(docsDir).filter((f) => f.toLowerCase().endsWith('.pdf'));
+              if (existingPdfs.length > 0) {
+                const fallbackPdfPath = path.join(docsDir, existingPdfs[0]);
+                res.writeHead(200, {
+                  'Content-Type': 'application/pdf',
+                  'Cache-Control': 'no-cache'
+                });
+                fs.createReadStream(fallbackPdfPath).pipe(res);
+                return;
+              }
+            } catch {
+              // ignore
+            }
+            res.writeHead(200, {
+              'Content-Type': 'application/pdf',
+              'Cache-Control': 'no-cache'
+            });
+            res.end(Buffer.from(FALLBACK_PDF, 'utf-8'));
+            return;
+          }
+
+          // Otherwise return clean SVG portrait fallback so browser never logs 403/404
           res.writeHead(200, {
-            'Content-Type': 'application/pdf',
+            'Content-Type': 'image/svg+xml',
             'Cache-Control': 'no-cache'
           });
-          res.end(Buffer.from(FALLBACK_PDF, 'utf-8'));
-          return;
-        }
-
-        // Otherwise return clean SVG portrait fallback so browser never logs 403/404
-        res.writeHead(200, {
-          'Content-Type': 'image/svg+xml',
-          'Cache-Control': 'no-cache'
-        });
-        res.end(FALLBACK_SVG);
+          res.end(FALLBACK_SVG);
+        })();
       });
     }
   };
