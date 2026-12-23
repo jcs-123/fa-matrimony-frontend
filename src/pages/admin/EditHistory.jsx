@@ -12,7 +12,8 @@ import { Seg } from './parts';
 const STATUS_PILL = {
   pending: { cls: 's-pending', label: 'Pending Approval' },
   approved: { cls: 's-active', label: 'Approved' },
-  rejected: { cls: 's-rejected', label: 'Rejected' }
+  rejected: { cls: 's-rejected', label: 'Rejected' },
+  closed: { cls: 's-expired', label: 'Closed' }
 };
 
 const PER = 5;
@@ -158,7 +159,7 @@ export default function EditHistory() {
               onChange={(e) => setQ(e.target.value)}
             />
           </div>
-          <button type="button" className="btn btn-outline btn-sm" onClick={() => load(true)} disabled={loading} title="Refresh">
+          <button type="button" className="btn btn-outline btn-sm" onClick={() => { reloadMembers?.(true); load(true); }} disabled={loading} title="Refresh">
             <i className={'fa-solid fa-rotate' + (loading ? ' fa-spin' : '')} />
           </button>
         </div>
@@ -345,9 +346,19 @@ export default function EditHistory() {
                   </div>
                 ) : (
                   <div className="eh-decision-meta">
-                    <i className={item.status === 'approved' ? 'fa-solid fa-circle-check' : 'fa-solid fa-circle-xmark'} />
+                    <i
+                      className={
+                        item.status === 'approved'
+                          ? 'fa-solid fa-circle-check'
+                          : item.status === 'rejected'
+                            ? 'fa-solid fa-circle-xmark'
+                            : 'fa-solid fa-circle-info'
+                      }
+                    />
                     <span>
-                      <b style={{ textTransform: 'capitalize' }}>{item.status}</b>
+                      <b style={{ textTransform: 'capitalize' }}>
+                        {item.status === 'closed' ? 'Closed (no rejection recorded)' : item.status}
+                      </b>
                       {item.decidedBy ? ` by ${item.decidedBy}` : ''}
                       {item.decidedAt ? ` on ${fmt(item.decidedAt)} ${fmtTime(item.decidedAt)}` : ''}
                       {item.adminNote ? ` — Note: "${item.adminNote}"` : ''}

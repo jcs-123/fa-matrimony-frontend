@@ -135,8 +135,8 @@ function normalizeVal(val, type) {
 
 function valuesEqual(a, b, type) {
   if (type === 'array') {
-    const aa = normalizeVal(a, 'array');
-    const bb = normalizeVal(b, 'array');
+    const aa = [...normalizeVal(a, 'array')].sort();
+    const bb = [...normalizeVal(b, 'array')].sort();
     if (aa.length !== bb.length) return false;
     return aa.every((v, i) => v === bb[i]);
   }
@@ -265,6 +265,18 @@ export function encodeEditEnquiryMessage(payload) {
   return `${summaryLines.join(' | ')}\n${EDIT_MARKER_START}${JSON.stringify(payload)}${EDIT_MARKER_END}`;
 }
 
+export function encodeEditEnquiryDecision(rawMessage, decisionInfo) {
+  const parsed = decodeEditEnquiryMessage(rawMessage);
+  if (!parsed) return null;
+  return encodeEditEnquiryMessage({
+    ...parsed,
+    decision: decisionInfo.status,
+    adminNote: decisionInfo.note || '',
+    decidedBy: decisionInfo.decidedBy || '',
+    decidedAt: decisionInfo.decidedAt || new Date().toISOString()
+  });
+}
+
 export function decodeEditEnquiryMessage(msg) {
   if (typeof msg !== 'string') return null;
   const s = msg.indexOf(EDIT_MARKER_START);
@@ -323,22 +335,65 @@ export function saveMemberEditMirror(memberId, editItem) {
   writeStore(MEMBER_EDITS_KEY, all);
 }
 
+function fieldMatchesValue(ch, actualVal) {
+  if (ch.key === 'email') {
+    return cleanStr(actualVal).toLowerCase() === cleanStr(ch.after).toLowerCase();
+  }
+  return valuesEqual(actualVal, ch.after, ch.type);
+}
+
+function fieldMatchesMember(ch, member) {
+  if (!ch || !member) return false;
+  const path = ch.path || FIELD_META.find((f) => f.key === ch.key)?.path || ch.key;
+  if (path === 'education') {
+    return fieldMatchesValue(ch, member.education) || fieldMatchesValue(ch, member.eduGroup);
+  }
+  if (path === 'job') {
+    return fieldMatchesValue(ch, member.job) || fieldMatchesValue(ch, member.jobGroup);
+  }
+  return fieldMatchesValue(ch, getMemberPathValue(member, path));
+}
+
+function photosMatchList(photosA, photosB) {
+  const a = normalizePhotosList(photosA);
+  const b = normalizePhotosList(photosB);
+  if (a.length !== b.length) return false;
+  return a.every((p, idx) => p === b[idx]);
+}
+
 export function matchesLiveMember(record, member) {
   if (!record || !member) return false;
   const changes = Array.isArray(record.changes) ? record.changes : [];
-  const detailsMatch = changes.every((ch) => {
-    const path = ch.path || FIELD_META.find((f) => f.key === ch.key)?.path || ch.key;
-    let liveVal = getMemberPathValue(member, path);
-    if (path === 'education' && !liveVal) liveVal = member.eduGroup;
-    if (path === 'job' && !liveVal) liveVal = member.jobGroup;
-    return valuesEqual(liveVal, ch.after, ch.type);
-  });
+  const detailsMatch = changes.every((ch) => fieldMatchesMember(ch, member));
   if (!detailsMatch) return false;
   if (record.photosChanged) {
-    const livePhotos = normalizePhotosList(member.photos);
-    const reqPhotos = normalizePhotosList(record.photosAfter);
-    if (livePhotos.length !== reqPhotos.length) return false;
-    return livePhotos.every((p, idx) => p === reqPhotos[idx]);
+    return photosMatchList(member.photos, record.photosAfter);
+  }
+  return true;
+}
+
+function matchesLiveMemberOrChain(record, member, laterRecordsForMember = []) {
+  if (!record || !member) return false;
+  const changes = Array.isArray(record.changes) ? record.changes : [];
+  for (const ch of changes) {
+    let laterChange = null;
+    for (const later of laterRecordsForMember) {
+      const match = (later.changes || []).find((c) => c.key === ch.key || (c.path && c.path === ch.path));
+      if (match) {
+        laterChange = match;
+        break;
+      }
+    }
+    const ok = laterChange
+      ? fieldMatchesValue(ch, laterChange.before)
+      : fieldMatchesMember(ch, member);
+    if (!ok) return false;
+  }
+  if (record.photosChanged) {
+    const laterPhotoEdit = laterRecordsForMember.find((later) => later.photosChanged);
+    return laterPhotoEdit
+      ? photosMatchList(laterPhotoEdit.photosBefore, record.photosAfter)
+      : photosMatchList(member.photos, record.photosAfter);
   }
   return true;
 }
@@ -367,21 +422,28 @@ export function getMemberEditMirror(member) {
   return updated;
 }
 
-export function normalizeEnquiryToEditItem(enq, membersById = null) {
+export function normalizeEnquiryToEditItem(enq, membersById = null, laterRecordsForMember = []) {
   const parsed = decodeEditEnquiryMessage(enq?.message) || {};
   const memberId = enq?.memberId || parsed.memberId || '';
   const member = membersById && memberId ? membersById.get(memberId) : null;
   const cachedDecision = getAdminEditDecision(enq?.id);
 
+  const explicitDecision =
+    enq?.decision === 'approved' || enq?.decision === 'rejected'
+      ? enq.decision
+      : enq?.status === 'approved' || enq?.status === 'rejected'
+        ? enq.status
+        : parsed?.decision === 'approved' || parsed?.decision === 'rejected'
+          ? parsed.decision
+          : '';
+
   let status = 'pending';
-  if (enq?.decision === 'approved' || enq?.decision === 'rejected') {
-    status = enq.decision;
-  } else if (enq?.status === 'approved' || enq?.status === 'rejected') {
-    status = enq.status;
+  if (explicitDecision) {
+    status = explicitDecision;
   } else if (enq?.status === 'closed') {
     if (cachedDecision?.status) status = cachedDecision.status;
-    else if (member && matchesLiveMember(parsed, member)) status = 'approved';
-    else status = 'rejected';
+    else if (member && matchesLiveMemberOrChain(parsed, member, laterRecordsForMember)) status = 'approved';
+    else status = 'closed';
   } else if (cachedDecision?.status) {
     status = cachedDecision.status;
   }
@@ -403,9 +465,37 @@ export function normalizeEnquiryToEditItem(enq, membersById = null) {
     note: parsed.note || '',
     submittedAt: parsed.submittedAt || enq.at,
     status,
-    adminNote: enq.adminNote || enq.note || cachedDecision?.note || '',
-    decidedBy: enq.decidedBy || cachedDecision?.decidedBy || '',
-    decidedAt: enq.decidedAt || cachedDecision?.decidedAt || '',
+    adminNote: enq.adminNote || enq.note || parsed.adminNote || cachedDecision?.note || '',
+    decidedBy: enq.decidedBy || parsed.decidedBy || cachedDecision?.decidedBy || '',
+    decidedAt: enq.decidedAt || parsed.decidedAt || cachedDecision?.decidedAt || '',
     raw: enq
   };
+}
+
+export function normalizeEditEnquiriesList(enquiries, membersById = null) {
+  const entries = (Array.isArray(enquiries) ? enquiries : []).map((enq) => {
+    const parsed = decodeEditEnquiryMessage(enq?.message) || {};
+    const memberId = enq?.memberId || parsed.memberId || '';
+    const submittedAt = parsed.submittedAt || enq?.at || '';
+    return { enq, parsed, memberId, submittedAt };
+  });
+
+  entries.sort((a, b) => String(a.submittedAt).localeCompare(String(b.submittedAt)));
+
+  const byMember = new Map();
+  for (const entry of entries) {
+    if (!entry.memberId) continue;
+    const list = byMember.get(entry.memberId) || [];
+    list.push(entry);
+    byMember.set(entry.memberId, list);
+  }
+
+  return entries
+    .map((entry) => {
+      const sameMember = entry.memberId ? byMember.get(entry.memberId) || [] : [];
+      const idx = sameMember.indexOf(entry);
+      const laterRecords = idx >= 0 ? sameMember.slice(idx + 1).map((x) => x.parsed) : [];
+      return normalizeEnquiryToEditItem(entry.enq, membersById, laterRecords);
+    })
+    .sort((a, b) => String(b.submittedAt || '').localeCompare(String(a.submittedAt || '')));
 }

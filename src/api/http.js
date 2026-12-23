@@ -6,10 +6,14 @@
 import { compressImageFile, extractImageFileName } from '../lib/utils';
 import {
   buildPatchFromEditRecord,
+  decodeEditEnquiryMessage,
+  encodeEditEnquiryDecision,
   encodeEditEnquiryMessage,
+  getAdminEditDecision,
   getMemberEditMirror,
   isProfileEditEnquiry,
-  normalizeEnquiryToEditItem,
+  matchesLiveMember,
+  normalizeEditEnquiriesList,
   PROFILE_EDIT_SUBJECT,
   recordAdminEditDecision,
   saveMemberEditMirror
@@ -504,7 +508,6 @@ export const httpApi = {
     if (q && q.sort === 'new' && !q.status && !q.q) {
       const stored = readAdminSession(ADMIN_MEMBERS_STORAGE_KEY);
       if (stored) {
-        getCache.set(buildCacheKey('/admin/members', q, 'auth'), { data: stored.data, ts: stored.ts });
         return stored.data;
       }
     }
@@ -791,13 +794,76 @@ export const httpApi = {
       if (err?.status !== 404 && err?.status !== 405) throw err;
     }
     const enquiries = await cachedGet('/admin/enquiries', { status: 'all' }, { force });
-    const membersById = Array.isArray(membersList)
-      ? new Map(membersList.map((m) => [m.id, m]))
-      : null;
-    const all = (Array.isArray(enquiries) ? enquiries : [])
-      .filter(isProfileEditEnquiry)
-      .map((e) => normalizeEnquiryToEditItem(e, membersById))
-      .sort((a, b) => String(b.submittedAt || '').localeCompare(String(a.submittedAt || '')));
+    const editEnquiries = (Array.isArray(enquiries) ? enquiries : []).filter(isProfileEditEnquiry);
+    const membersById = new Map(
+      (Array.isArray(membersList) ? membersList : [])
+        .filter((m) => m?.id)
+        .map((m) => [m.id, m])
+    );
+
+    const syncedEditDecisions = httpApi._syncedEditDecisions || (httpApi._syncedEditDecisions = new Set());
+    const memberIdsToFetch = new Set();
+    const pendingBackfills = [];
+    for (const enq of editEnquiries) {
+      const parsed = decodeEditEnquiryMessage(enq?.message) || {};
+      const hasExplicitDecision =
+        enq?.decision === 'approved' ||
+        enq?.decision === 'rejected' ||
+        enq?.status === 'approved' ||
+        enq?.status === 'rejected' ||
+        parsed?.decision === 'approved' ||
+        parsed?.decision === 'rejected';
+      if (hasExplicitDecision || enq?.status !== 'closed') continue;
+      const localDecision = getAdminEditDecision(enq?.id);
+      if (localDecision?.status) {
+        if (!syncedEditDecisions.has(enq.id)) {
+          syncedEditDecisions.add(enq.id);
+          const updatedMessage = encodeEditEnquiryDecision(enq.message, {
+            status: localDecision.status,
+            note: localDecision.note,
+            decidedBy: localDecision.decidedBy,
+            decidedAt: localDecision.decidedAt
+          });
+          if (updatedMessage) {
+            pendingBackfills.push(
+              patch(`/admin/enquiries/${enq.id}`, {
+                status: 'closed',
+                decision: localDecision.status,
+                note: localDecision.note || '',
+                adminNote: localDecision.note || '',
+                decidedBy: localDecision.decidedBy || '',
+                decidedAt: localDecision.decidedAt || '',
+                message: updatedMessage
+              })
+                .catch(() => patch(`/admin/enquiries/${enq.id}`, { status: 'closed', message: updatedMessage }))
+                .catch(() => {})
+            );
+          }
+        }
+        continue;
+      }
+      const memberId = enq?.memberId || parsed.memberId || '';
+      if (!memberId) continue;
+      const existing = membersById.get(memberId);
+      if (!existing || !matchesLiveMember(parsed, existing)) {
+        memberIdsToFetch.add(memberId);
+      }
+    }
+
+    if (pendingBackfills.length > 0) {
+      await Promise.all(pendingBackfills);
+    }
+
+    if (memberIdsToFetch.size > 0) {
+      await Promise.all(
+        Array.from(memberIdsToFetch).map(async (memberId) => {
+          const full = await cachedGet(`/admin/members/${memberId}`, undefined, { force }).catch(() => null);
+          if (full?.id) membersById.set(full.id, full);
+        })
+      );
+    }
+
+    const all = normalizeEditEnquiriesList(editEnquiries, membersById);
     if (!status || status === 'all') return all;
     return all.filter((x) => x.status === status);
   },
@@ -812,18 +878,38 @@ export const httpApi = {
       if (err?.status !== 404 && err?.status !== 405) throw err;
     }
 
+    const decidedAt = new Date().toISOString();
     const freshMember = await get(`/admin/members/${editItem.memberId}`).catch(() => null);
     const patchPayload = buildPatchFromEditRecord(editItem, freshMember || {});
     const updatedMember = await httpApi.updateMember(editItem.memberId, patchPayload);
+    const updatedMessage = encodeEditEnquiryDecision(editItem?.raw?.message, {
+      status: 'approved',
+      note,
+      decidedBy,
+      decidedAt
+    });
+    const fullPatch = {
+      status: 'closed',
+      decision: 'approved',
+      note,
+      adminNote: note,
+      decidedBy,
+      decidedAt,
+      ...(updatedMessage ? { message: updatedMessage } : {})
+    };
     try {
-      await patch(`/admin/enquiries/${editItem.id}`, { status: 'closed', decision: 'approved', note });
+      await patch(`/admin/enquiries/${editItem.id}`, fullPatch);
     } catch {
-      await patch(`/admin/enquiries/${editItem.id}`, { status: 'closed' });
+      try {
+        await patch(`/admin/enquiries/${editItem.id}`, updatedMessage ? { status: 'closed', message: updatedMessage } : { status: 'closed' });
+      } catch {
+        await patch(`/admin/enquiries/${editItem.id}`, { status: 'closed' });
+      }
     }
     recordAdminEditDecision(editItem.id, 'approved', note, decidedBy);
     invalidateAdminCache();
     return {
-      edit: { ...editItem, status: 'approved', adminNote: note, decidedBy, decidedAt: new Date().toISOString() },
+      edit: { ...editItem, status: 'approved', adminNote: note, decidedBy, decidedAt },
       member: updatedMember
     };
   },
@@ -837,15 +923,35 @@ export const httpApi = {
       if (err?.status !== 404 && err?.status !== 405) throw err;
     }
 
+    const decidedAt = new Date().toISOString();
+    const updatedMessage = encodeEditEnquiryDecision(editItem?.raw?.message, {
+      status: 'rejected',
+      note,
+      decidedBy,
+      decidedAt
+    });
+    const fullPatch = {
+      status: 'closed',
+      decision: 'rejected',
+      note,
+      adminNote: note,
+      decidedBy,
+      decidedAt,
+      ...(updatedMessage ? { message: updatedMessage } : {})
+    };
     try {
-      await patch(`/admin/enquiries/${editItem.id}`, { status: 'closed', decision: 'rejected', note });
+      await patch(`/admin/enquiries/${editItem.id}`, fullPatch);
     } catch {
-      await patch(`/admin/enquiries/${editItem.id}`, { status: 'closed' });
+      try {
+        await patch(`/admin/enquiries/${editItem.id}`, updatedMessage ? { status: 'closed', message: updatedMessage } : { status: 'closed' });
+      } catch {
+        await patch(`/admin/enquiries/${editItem.id}`, { status: 'closed' });
+      }
     }
     recordAdminEditDecision(editItem.id, 'rejected', note, decidedBy);
     invalidateAdminCache();
     return {
-      edit: { ...editItem, status: 'rejected', adminNote: note, decidedBy, decidedAt: new Date().toISOString() }
+      edit: { ...editItem, status: 'rejected', adminNote: note, decidedBy, decidedAt }
     };
   },
 
